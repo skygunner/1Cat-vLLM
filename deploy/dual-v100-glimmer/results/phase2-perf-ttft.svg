@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="465" viewBox="0 0 920 465" role="img" aria-label="Cold TTFT vs Context Length — median of 3">
+<rect width="100%" height="100%" fill="#fff"/>
+<g font-family="sans-serif" fill="#172433" font-size="12">
+<text x="24" y="31" font-size="20" font-weight="bold">Cold TTFT vs Context Length — median of 3</text>
+<path stroke="#e2e8ee" d="M93,389.0h799"/><text x="85" y="393.0" text-anchor="end">0</text>
+<path stroke="#e2e8ee" d="M93,322.2h799"/><text x="85" y="326.2" text-anchor="end">36</text>
+<path stroke="#e2e8ee" d="M93,255.4h799"/><text x="85" y="259.4" text-anchor="end">71</text>
+<path stroke="#e2e8ee" d="M93,188.6h799"/><text x="85" y="192.6" text-anchor="end">107</text>
+<path stroke="#e2e8ee" d="M93,121.8h799"/><text x="85" y="125.8" text-anchor="end">143</text>
+<path stroke="#e2e8ee" d="M93,55.0h799"/><text x="85" y="59.0" text-anchor="end">179</text>
+<text x="159.6" y="408" text-anchor="middle">4 Ki</text>
+<text x="292.8" y="408" text-anchor="middle">32 Ki</text>
+<text x="425.9" y="408" text-anchor="middle">64 Ki</text>
+<text x="559.1" y="408" text-anchor="middle">128 Ki</text>
+<text x="692.2" y="408" text-anchor="middle">192 Ki</text>
+<text x="825.4" y="408" text-anchor="middle">256 Ki</text>
+<polyline fill="none" stroke="#495563" stroke-width="2.5" points="159.6,385.9 292.8,362.9 425.9,333.4 559.1,263.7 692.2,180.0 825.4,82.6"/>
+<circle cx="159.6" cy="385.9" r="4" fill="#495563"><title>A: 1.66</title></circle>
+<circle cx="292.8" cy="362.9" r="4" fill="#495563"><title>A: 13.95</title></circle>
+<circle cx="425.9" cy="333.4" r="4" fill="#495563"><title>A: 29.74</title></circle>
+<circle cx="559.1" cy="263.7" r="4" fill="#495563"><title>A: 67.04</title></circle>
+<circle cx="692.2" cy="180.0" r="4" fill="#495563"><title>A: 111.86</title></circle>
+<circle cx="825.4" cy="82.6" r="4" fill="#495563"><title>A: 163.98</title></circle>
+<rect x="93.0" y="438" width="12" height="10" fill="#495563"/><text x="109.0" y="448">A</text>
+<polyline fill="none" stroke="#8d5900" stroke-width="2.5" points="159.6,386.3 292.8,366.2 425.9,340.0 559.1,276.8 692.2,199.6 825.4,106.0"/>
+<circle cx="159.6" cy="386.3" r="4" fill="#8d5900"><title>B: 1.44</title></circle>
+<circle cx="292.8" cy="366.2" r="4" fill="#8d5900"><title>B: 12.18</title></circle>
+<circle cx="425.9" cy="340.0" r="4" fill="#8d5900"><title>B: 26.25</title></circle>
+<circle cx="559.1" cy="276.8" r="4" fill="#8d5900"><title>B: 60.07</title></circle>
+<circle cx="692.2" cy="199.6" r="4" fill="#8d5900"><title>B: 101.37</title></circle>
+<circle cx="825.4" cy="106.0" r="4" fill="#8d5900"><title>B: 151.44</title></circle>
+<rect x="292.8" y="438" width="12" height="10" fill="#8d5900"/><text x="308.8" y="448">B</text>
+<polyline fill="none" stroke="#087b8c" stroke-width="2.5" points="159.6,385.9 292.8,362.8 425.9,333.1 559.1,263.3 692.2,179.5 825.4,82.8"/>
+<circle cx="159.6" cy="385.9" r="4" fill="#087b8c"><title>C: 1.67</title></circle>
+<circle cx="292.8" cy="362.8" r="4" fill="#087b8c"><title>C: 14.01</title></circle>
+<circle cx="425.9" cy="333.1" r="4" fill="#087b8c"><title>C: 29.91</title></circle>
+<circle cx="559.1" cy="263.3" r="4" fill="#087b8c"><title>C: 67.29</title></circle>
+<circle cx="692.2" cy="179.5" r="4" fill="#087b8c"><title>C: 112.11</title></circle>
+<circle cx="825.4" cy="82.8" r="4" fill="#087b8c"><title>C: 163.88</title></circle>
+<rect x="492.5" y="438" width="12" height="10" fill="#087b8c"/><text x="508.5" y="448">C</text>
+<polyline fill="none" stroke="#1e7146" stroke-width="2.5" points="159.6,386.3 292.8,366.3 425.9,339.9 559.1,276.7 692.2,199.3 825.4,108.6"/>
+<circle cx="159.6" cy="386.3" r="4" fill="#1e7146"><title>D: 1.43</title></circle>
+<circle cx="292.8" cy="366.3" r="4" fill="#1e7146"><title>D: 12.15</title></circle>
+<circle cx="425.9" cy="339.9" r="4" fill="#1e7146"><title>D: 26.26</title></circle>
+<circle cx="559.1" cy="276.7" r="4" fill="#1e7146"><title>D: 60.12</title></circle>
+<circle cx="692.2" cy="199.3" r="4" fill="#1e7146"><title>D: 101.51</title></circle>
+<circle cx="825.4" cy="108.6" r="4" fill="#1e7146"><title>D: 150.06</title></circle>
+<rect x="692.2" y="438" width="12" height="10" fill="#1e7146"/><text x="708.2" y="448">D</text>
+<text x="22" y="222.0" transform="rotate(-90 22 222.0)" text-anchor="middle">Client TTFT (s)</text>
+<text x="492.5" y="431" text-anchor="middle">Exact input length (tokens; categorical)</text></g></svg>

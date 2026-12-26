@@ -1,0 +1,7 @@
+config.env
+logs/
+*.log
+*.csv
+# Root .gitignore has a bare `lib/` rule (Rust artifacts); re-include our helper.
+!lib/
+!lib/common.sh

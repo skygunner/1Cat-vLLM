@@ -72,6 +72,8 @@ Aggregate throughput sums output across streams. KV capacity counts tokens acros
 
 For **v2.1.0**, use the [SM70 packages](#install-on-sm70) on V100 or [build SM86 from source](#build-for-sm86) on RTX 3090. V100 users can also install the runtime version offered by [1Cat Studio](#1cat-studio).
 
+For dual Tesla V100 16 GB cards and Muse-Glimmer, use the [Phase 2 deployment guide](deploy/dual-v100-glimmer/README.md). It defaults to 256K and includes one-command rollback to Phase 1.
+
 ### Install on SM70
 
 These commands install **standalone 1CatRT v2.1.0 for SM70 only**. On **Ubuntu 22.04 or 24.04 (x86_64)**, install an NVIDIA driver compatible with CUDA 12. The default package includes the CUDA runtime. The installer verifies the archive with SHA-256.

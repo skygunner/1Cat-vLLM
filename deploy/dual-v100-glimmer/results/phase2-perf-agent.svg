@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="465" viewBox="0 0 920 465" role="img" aria-label="Agent Total Time — median of 3">
+<rect width="100%" height="100%" fill="#fff"/>
+<g font-family="sans-serif" fill="#172433" font-size="12">
+<text x="24" y="31" font-size="20" font-weight="bold">Agent Total Time — median of 3</text>
+<path stroke="#e2e8ee" d="M93,389.0h799"/><text x="85" y="393.0" text-anchor="end">0</text>
+<path stroke="#e2e8ee" d="M93,322.2h799"/><text x="85" y="326.2" text-anchor="end">47</text>
+<path stroke="#e2e8ee" d="M93,255.4h799"/><text x="85" y="259.4" text-anchor="end">93</text>
+<path stroke="#e2e8ee" d="M93,188.6h799"/><text x="85" y="192.6" text-anchor="end">140</text>
+<path stroke="#e2e8ee" d="M93,121.8h799"/><text x="85" y="125.8" text-anchor="end">186</text>
+<path stroke="#e2e8ee" d="M93,55.0h799"/><text x="85" y="59.0" text-anchor="end">233</text>
+<text x="292.8" y="408" text-anchor="middle">192 Ki + output</text>
+<text x="692.2" y="408" text-anchor="middle">256 Ki + output</text>
+<rect x="182.8" y="82.6" width="55.0" height="306.4" fill="#495563"><title>A: 213.73</title></rect>
+<rect x="582.2" y="84.0" width="55.0" height="305.0" fill="#495563"><title>A: 212.74</title></rect>
+<rect x="93.0" y="438" width="12" height="10" fill="#495563"/><text x="109.0" y="448">A</text>
+<rect x="237.8" y="91.3" width="55.0" height="297.7" fill="#8d5900"><title>B: 207.61</title></rect>
+<rect x="637.2" y="87.2" width="55.0" height="301.8" fill="#8d5900"><title>B: 210.48</title></rect>
+<rect x="292.8" y="438" width="12" height="10" fill="#8d5900"/><text x="308.8" y="448">B</text>
+<rect x="292.8" y="83.1" width="55.0" height="305.9" fill="#087b8c"><title>C: 213.38</title></rect>
+<rect x="692.2" y="84.4" width="55.0" height="304.6" fill="#087b8c"><title>C: 212.49</title></rect>
+<rect x="492.5" y="438" width="12" height="10" fill="#087b8c"/><text x="508.5" y="448">C</text>
+<rect x="347.8" y="115.7" width="55.0" height="273.3" fill="#1e7146"><title>D: 190.59</title></rect>
+<rect x="747.2" y="115.9" width="55.0" height="273.1" fill="#1e7146"><title>D: 190.49</title></rect>
+<rect x="692.2" y="438" width="12" height="10" fill="#1e7146"/><text x="708.2" y="448">D</text>
+<text x="22" y="222.0" transform="rotate(-90 22 222.0)" text-anchor="middle">11-request wall time (s)</text>
+<text x="492.5" y="431" text-anchor="middle">Configured input tier</text></g></svg>

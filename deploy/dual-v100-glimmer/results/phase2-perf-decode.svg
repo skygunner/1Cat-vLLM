@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="465" viewBox="0 0 920 465" role="img" aria-label="Decode TPS vs Context Length — median of 3">
+<rect width="100%" height="100%" fill="#fff"/>
+<g font-family="sans-serif" fill="#172433" font-size="12">
+<text x="24" y="31" font-size="20" font-weight="bold">Decode TPS vs Context Length — median of 3</text>
+<path stroke="#e2e8ee" d="M93,389.0h799"/><text x="85" y="393.0" text-anchor="end">0</text>
+<path stroke="#e2e8ee" d="M93,322.2h799"/><text x="85" y="326.2" text-anchor="end">64</text>
+<path stroke="#e2e8ee" d="M93,255.4h799"/><text x="85" y="259.4" text-anchor="end">129</text>
+<path stroke="#e2e8ee" d="M93,188.6h799"/><text x="85" y="192.6" text-anchor="end">193</text>
+<path stroke="#e2e8ee" d="M93,121.8h799"/><text x="85" y="125.8" text-anchor="end">258</text>
+<path stroke="#e2e8ee" d="M93,55.0h799"/><text x="85" y="59.0" text-anchor="end">322</text>
+<text x="159.6" y="408" text-anchor="middle">4 Ki</text>
+<text x="292.8" y="408" text-anchor="middle">32 Ki</text>
+<text x="425.9" y="408" text-anchor="middle">64 Ki</text>
+<text x="559.1" y="408" text-anchor="middle">128 Ki</text>
+<text x="692.2" y="408" text-anchor="middle">192 Ki</text>
+<text x="825.4" y="408" text-anchor="middle">256 Ki</text>
+<polyline fill="none" stroke="#495563" stroke-width="2.5" points="159.6,188.8 292.8,123.1 425.9,169.9 559.1,82.6 692.2,210.4 825.4,150.4"/>
+<circle cx="159.6" cy="188.8" r="4" fill="#495563"><title>A: 193.24</title></circle>
+<circle cx="292.8" cy="123.1" r="4" fill="#495563"><title>A: 256.66</title></circle>
+<circle cx="425.9" cy="169.9" r="4" fill="#495563"><title>A: 211.48</title></circle>
+<circle cx="559.1" cy="82.6" r="4" fill="#495563"><title>A: 295.79</title></circle>
+<circle cx="692.2" cy="210.4" r="4" fill="#495563"><title>A: 172.39</title></circle>
+<circle cx="825.4" cy="150.4" r="4" fill="#495563"><title>A: 230.29</title></circle>
+<rect x="93.0" y="438" width="12" height="10" fill="#495563"/><text x="109.0" y="448">A</text>
+<polyline fill="none" stroke="#8d5900" stroke-width="2.5" points="159.6,190.0 292.8,140.4 425.9,173.3 559.1,86.9 692.2,201.6 825.4,149.7"/>
+<circle cx="159.6" cy="190.0" r="4" fill="#8d5900"><title>B: 192.07</title></circle>
+<circle cx="292.8" cy="140.4" r="4" fill="#8d5900"><title>B: 240.01</title></circle>
+<circle cx="425.9" cy="173.3" r="4" fill="#8d5900"><title>B: 208.21</title></circle>
+<circle cx="559.1" cy="86.9" r="4" fill="#8d5900"><title>B: 291.61</title></circle>
+<circle cx="692.2" cy="201.6" r="4" fill="#8d5900"><title>B: 180.93</title></circle>
+<circle cx="825.4" cy="149.7" r="4" fill="#8d5900"><title>B: 231.03</title></circle>
+<rect x="292.8" y="438" width="12" height="10" fill="#8d5900"/><text x="308.8" y="448">B</text>
+<polyline fill="none" stroke="#087b8c" stroke-width="2.5" points="159.6,188.8 292.8,123.0 425.9,170.1 559.1,83.0 692.2,210.4 825.4,148.4"/>
+<circle cx="159.6" cy="188.8" r="4" fill="#087b8c"><title>C: 193.29</title></circle>
+<circle cx="292.8" cy="123.0" r="4" fill="#087b8c"><title>C: 256.74</title></circle>
+<circle cx="425.9" cy="170.1" r="4" fill="#087b8c"><title>C: 211.27</title></circle>
+<circle cx="559.1" cy="83.0" r="4" fill="#087b8c"><title>C: 295.35</title></circle>
+<circle cx="692.2" cy="210.4" r="4" fill="#087b8c"><title>C: 172.39</title></circle>
+<circle cx="825.4" cy="148.4" r="4" fill="#087b8c"><title>C: 232.26</title></circle>
+<rect x="492.5" y="438" width="12" height="10" fill="#087b8c"/><text x="508.5" y="448">C</text>
+<polyline fill="none" stroke="#1e7146" stroke-width="2.5" points="159.6,190.2 292.8,140.9 425.9,172.9 559.1,87.2 692.2,202.7 825.4,151.4"/>
+<circle cx="159.6" cy="190.2" r="4" fill="#1e7146"><title>D: 191.93</title></circle>
+<circle cx="292.8" cy="140.9" r="4" fill="#1e7146"><title>D: 239.47</title></circle>
+<circle cx="425.9" cy="172.9" r="4" fill="#1e7146"><title>D: 208.59</title></circle>
+<circle cx="559.1" cy="87.2" r="4" fill="#1e7146"><title>D: 291.34</title></circle>
+<circle cx="692.2" cy="202.7" r="4" fill="#1e7146"><title>D: 179.88</title></circle>
+<circle cx="825.4" cy="151.4" r="4" fill="#1e7146"><title>D: 229.36</title></circle>
+<rect x="692.2" y="438" width="12" height="10" fill="#1e7146"/><text x="708.2" y="448">D</text>
+<text x="22" y="222.0" transform="rotate(-90 22 222.0)" text-anchor="middle">Decode (tokens/s)</text>
+<text x="492.5" y="431" text-anchor="middle">Exact input length (tokens; categorical)</text></g></svg>

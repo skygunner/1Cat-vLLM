@@ -1,0 +1,168 @@
+# Dual V100 Muse-Glimmer 1.5 30B NVFP4 deployment (local, SM70)
+
+This guide covers the local SM70 deployment. [REPORT.md](REPORT.md) records
+Phase 1. [REPORT-PHASE2.md](REPORT-PHASE2.md) records the 256K profile and
+its measured limits. [Phase 3](REPORT-PHASE3.md) records the newer runtime,
+short-request checks and experimental branches.
+
+## Hardware scope and source history
+
+This branch publishes the P1–P8 integration against upstream `1d2d3ab242`.
+The Rust and CUDA trees at `f92cbeabe5` match the local production build
+`19d70000fd`. Historical reports use the original local commit IDs and
+archive names. Machine-local archives and rollback binaries stay on the
+test host. This distribution defaults to `$HOME/models`. Set the paths in
+`config.env` or export them before starting the service.
+
+| Change | What can transfer | Evidence and limits |
+|---|---|---|
+| Glimmer budget fix, `0b7c296122` | Accounting follows the packed weight layout and draft copies. Check other devices with the same model layout. | The resulting KV capacity depends on available memory and backend allocations. |
+| #2204, `38c58f6bc4` and `622d2925be` | Glimmer TP2/TP4 communication overlap requires a compatible peer-copy path. | Measured here only on TP2 with NVLink. At 256K the paired P9 append was 0.59% slower than whole chunks. |
+| Gate-Up and Down reuse, `6cc89cba25` and `43be47afb6` | Reuses unpacked weights across two parts when the corresponding scratch buffers fit. | Requires the two-part path. The Down variant uses DFlash-2 scratch. |
+| D128 attention, `f92cbeabe5` | The SM70 kernel can run on either rank independently. | The long split policy targets causal INT8 KV, GQA16, one KV head and block 16. Retune on other SM counts and architectures. |
+| Deployment profiles | Use the measurements as a starting point. | GPU checks, power limits, chunk sizes, KV budget and context limits target two 16 GiB V100 SXM2 cards. |
+
+Only the dual-V100 setup was measured here. Other GPUs require their own
+correctness, memory and performance checks. The P9 report documents
+follow-up comparisons. Its experimental kernels are excluded.
+
+## Phase 3 runtime with the Phase 2 default profile
+
+Use `dual-v100-glimmer` as the single development and deployment baseline.
+The deployed runtime at `19d70000fd` retains #2203 and the KV budget fixes,
+adds #2204 TP2 prefill overlap with Gate-Up and Down reuse, and includes
+the P4 through P8 long INT8 Split-KV path. Earlier experiment branches
+are historical controls. Build the executable and library together.
+See the [acceptance record](REPORT-PHASE3.md#production-baseline).
+
+On two dedicated 16 GiB V100s at 250 W each, the default is
+[`phase2-prefill-256k`](profiles/phase2-prefill-256k.env). Use the repaired
+build (budget fix `9c3bc5d3d7` or its descendant) and matching SM70 library.
+TP2 uses INT8 KV, dynamic DFlash-2 (K≤7), prefill chunk 4096, GPU memory
+utilization 0.96 and eight prefix slots. Concurrency is one. Vision and CUDA
+graphs are off. HiCache uses automatic L2 with no explicit host budget.
+
+The 266240-token limit covers input and output together. A 262144-token
+prompt leaves 4096 tokens for generation, including reasoning. Reserve more
+by reducing input when needed. The full-input run completed 75/75 serial
+requests in 302.30 s with 329 MiB minimum free per GPU. Most requests reused
+99.62% of their input. See [Phase 2 results](REPORT-PHASE2.md) for the cold
+and appended measurements, memory pressure and limits on interpreting them.
+
+## Install and deploy
+
+Run from the repository root with the matching in-tree build and local base
+and DFlash-2 assistant weights. For a fresh build, follow the instructions in
+[build-sm70.sh](build-sm70.sh). The generic release installer alone does
+not select a model or guarantee the required budget fix.
+
+```bash
+d=deploy/dual-v100-glimmer
+# If paths differ, first copy "$d/config.example.env" to "$d/config.env" and edit it.
+bash "$d/install.sh"       # creates missing config only, checks files and prepares directories
+bash "$d/deploy.sh"        # starts the default in the background and waits for /ready
+bash "$d/check-health.sh"
+```
+
+Use `bash "$d/start-server.sh"` for foreground operation or add `--background`
+for PID-managed startup. Explicit profile names still work. A normal launch
+requires both cards and the port to be free. A running trial with the same
+arguments needs no restart. Keep host paths in the ignored `config.env`.
+
+## Roll back and restore
+
+Drain requests first. Each switch interrupts service, clears the in-memory
+prefix cache and waits for the replacement to become ready. Run one command
+at a time from the repository root:
+
+```bash
+bash deploy/dual-v100-glimmer/deploy.sh rollback  # Phase 1 production-192k
+bash deploy/dual-v100-glimmer/deploy.sh restore   # Phase 2 phase2-prefill-256k
+```
+
+The switch checks the target files before stopping the recorded background
+process. It keeps the same binary and config.env. For a foreground server,
+stop it in its terminal first. If startup fails, inspect the plan and serve
+logs in `LOG_DIR` and run the opposite command. A switch selects that run only.
+Future launches without a profile use Phase 2. For a binary rollback, see
+[the report](REPORT-PHASE2.md); the original binary cannot run this 4096 chunk.
+
+Other Phase 2 profiles are explicit controls: `phase2-prefill-192k`,
+`phase2-fp16-128k` and `phase2-native-256k` (draft disabled).
+
+## Phase 1 profiles
+
+| Profile | Config | Max ctx | Resident KV (measured) | Use |
+|---|---|---:|---:|---|
+| `baseline` | NVFP4, mtp=0, FP16 KV, no cudagraph flag | 262144 | 505,728 tok | Reference / quality anchor |
+| `fast-128k` | NVFP4+DFlash-2 K≤7 dyn, FP16 KV, `--no-cudagraph` | 131072 | 232,512 tok | Fast FP16 production |
+| `production-192k` | NVFP4+DFlash-2 K≤7 dyn, INT8 KV, `--no-cudagraph` | 196608 | 518,272 tok | **Phase 1 rollback** |
+| `long-context` | NVFP4+DFlash-2 K≤7 dyn, INT8 KV, `--no-cudagraph` | 262144 | 498,720 tok | Max context (256K) |
+
+Phase 1 profiles: TP2 on GPUs 0,1 only (`CUDA_VISIBLE_DEVICES=0,1`; the T1000 on
+GPU2 is excluded), `ONECAT_VISION=0` (vision tower off — saves ~2.5 GiB/card,
+only needed to ever serve images), prefill-chunk 1024, gpu-memory-util 0.96.
+
+Key findings encoded in these profiles (do not "fix" without reading REPORT.md):
+
+- FP16 KV + DFlash-2 at 128K only fits with `--no-cudagraph` at util 0.96
+  (or util 0.98 + cudagraph). CUDA graphs cost ~2% decode here (buckets=[1]).
+- FP16 at 192K only fits with `--prefix-state-vram-ratio 0.05` (prefix
+  slots=1), which measured **0% multi-turn prefix hits** (full re-prefill
+  every round). Hence production-192k uses INT8 KV (slots=8, hits 96–97%).
+- With the original binary, chunk 4096 + DFlash-2 OOMs (0 KV blocks); chunk 256
+  triples prefill time. Phase 1 profiles use chunk 1024. The repaired Phase 2
+  binary changes that budget result; see the Phase 2 report.
+- `onecat plan` (CLI) has no `--no-cudagraph` flag and its capacity estimate
+  diverges from the bench/serve-internal plan; `start-server.sh` runs it with
+  `--no-strict` as preflight info only — the server's own strict plan gates.
+
+## Endpoint and shutdown
+
+Stop the managed background service with `bash deploy/dual-v100-glimmer/stop-server.sh`.
+
+Defaults: bind `127.0.0.1:18000`, served name `muse-glimmer-1.5-30b`,
+OpenAI-compatible `/v1/chat/completions`, `/v1/completions`, `/health`,
+`/ready`, `/v1/models`, `/v1/1cat/status`.
+
+First start auto-packs safetensors into `ONECAT_CACHE_DIR`
+(baseline pack ≈53s; DFlash-2 pack ≈77s; both cached afterwards, load ≈3s).
+Do not commit packs, logs, or `config.env`.
+
+## Safety gates in start-server.sh
+
+Fails fast unless: both V100s present (16GB, power limit 250W — no unlock),
+NVLink NV# between GPU0/GPU1, no other GPU compute processes, free VRAM and
+port available, model/config files present, planner preflight parses.
+It never silently clamps context: if the strict in-server plan rejects the
+profile, the server exits with the planner error.
+
+## Monitoring / benchmarks
+
+```bash
+bash deploy/dual-v100-glimmer/monitor-gpu.sh 600 /path/gpu.csv   # 1s CSV poll
+
+# Optional replay and benchmark commands require an idle maintenance window.
+bash deploy/dual-v100-glimmer/coding-phase2.sh /tmp/onecat-coding-replay  # live service
+bash deploy/dual-v100-glimmer/bench-phase2.sh phase2-prefill-256k /path/bench.log 262144 128  # stopped service
+```
+
+## Known limitations
+
+- This deployment targets serial text requests. The five-minute run used
+  262144 input tokens per request and fixed-length output. A separate visible
+  output run completed 237 requests in 601.94 seconds. Neither measured
+  concurrent traffic or day-long operation. Process swap reached 1.36 GiB
+  during the long-context run. Keep both cards dedicated to this service.
+
+- `test_qwen4_v41_inkling` CTest fails on this host: no `libnccl.so.2`
+  installed. TP2 runtime does not need it (43/44 CTest pass otherwise;
+  TP4/TP8 tests skip on 2 GPUs). Install a Volta/CUDA-12-compatible NCCL to
+  close that test gap.
+- Vision is disabled by design in all profiles (`ONECAT_VISION=0`);
+  image inputs are rejected (`input_modalities: ["text"]`).
+- Concurrency is 1 by design (single-user coding agent target). Resident KV
+  would support more, but compute contention is untested at conc>1.
+- Synthetic bench acceptance (~65%) overstates real coding chat (~44–49%,
+  avg accept len 2.65–3.14). Effective real-world decode ≈170 tok/s vs
+  ≈83 tok/s baseline (2.0×), not the synthetic 3.8×.

@@ -72,6 +72,8 @@ Anthropic 多次主张加强对华芯片出口管制，其 CEO 甚至断言，�
 
 安装 **v2.1.0** 时，V100 使用 [SM70 发行包](#sm70-安装)，RTX 3090 使用 [SM86 源码构建](#sm86-源码构建)。V100 也可通过 [1Cat Studio](#1cat-studio) 部署向导提供的版本。
 
+双 Tesla V100 16 GB 部署 Muse-Glimmer 请参阅[双卡部署文档](deploy/dual-v100-glimmer/README.md)。Phase 2 已完成，默认使用 256K，支持一键回退到第一阶段 192K。
+
 ### SM70 安装
 
 以下命令独立安装 **1CatRT v2.1.0（仅限 SM70）**。**Ubuntu 22.04 / 24.04（x86_64）** 需要兼容 CUDA 12 的 NVIDIA 驱动。默认包自带 CUDA 运行库，安装脚本会校验压缩包的 SHA-256。
