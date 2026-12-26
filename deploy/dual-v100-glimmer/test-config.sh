@@ -2,6 +2,22 @@
 # Exercise the shared launch checks without changing hardware or opening a port.
 set -euo pipefail
 source "$(dirname "$0")/lib/common.sh"
+
+# Production sizes must differ only in their total context limit.
+production_args() {
+  local size=$1 limit=$2
+  unset ONECAT_GLIMMER_PREFIX_SLOTS
+  load_profile "phase2-prefill-${size}k"
+  [[ $PROFILE_NAME == "phase2-prefill-${size}k" && $PROFILE_USE_DFLASH2 == 1 &&
+     $ONECAT_VISION == 0 && ${ONECAT_GLIMMER_PREFIX_SLOTS:-} == 8 &&
+     " ${PROFILE_ARGS[*]} " == *" --max-context $limit "* ]] || die "invalid ${size}K profile"
+  printf '%q ' "${PROFILE_ARGS[@]/#$limit/CONTEXT}"
+}
+reference=$(production_args 256 266240)
+for args in "$(production_args 128 135168)" "$(production_args 192 200704)"; do
+  [[ $args == "$reference" ]] || die "production arguments differ beyond --max-context"
+done
+
 nvidia-smi() {
   case "$1" in
     --query-gpu=index,*) printf '0, V100, 16160, 250.00\n1, V100, 16160, %s\n' "$watts" ;;

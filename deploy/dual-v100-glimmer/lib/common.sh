@@ -45,9 +45,6 @@ load_profile() {
   # shellcheck disable=SC1090
   source "${SCRIPT_DIR}/profiles/${name}.env"
   export ONECAT_VISION
-  if [[ $PROFILE_NAME == phase2-prefill-* ]]; then
-    export ONECAT_GLIMMER_PREFIX_SLOTS=8
-  fi
 }
 
 check_binaries() {

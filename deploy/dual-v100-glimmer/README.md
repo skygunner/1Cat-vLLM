@@ -56,9 +56,17 @@ TP2 uses INT8 KV, dynamic DFlash-2 (K≤7), prefill chunk 4096, GPU memory
 utilization 0.96 and eight prefix slots. Concurrency is one. Vision and CUDA
 graphs are off. HiCache uses automatic L2 with no explicit host budget.
 
-The 266240-token limit covers input and output together. A 262144-token
-prompt leaves 4096 tokens for generation, including reasoning. Reserve more
-by reducing input when needed. The full-input run completed 75/75 serial
+The three production sizes share [one configuration](profiles/phase2-prefill.sh).
+Only `--max-context` changes. The limit covers input and output together.
+
+| Foreground profile | Input tokens including template | Total context | Remaining output at that input |
+|---|---:|---:|---:|
+| `phase2-prefill-128k` | 131072 | 135168 | 4096 |
+| `phase2-prefill-192k` | 196608 | 200704 | 4096 |
+| `phase2-prefill-256k` (default) | 262144 | 266240 | 4096 |
+
+Reduce the input to allow more output, including reasoning.
+The 256K full-input run completed 75/75 serial
 requests in 302.30 s with 329 MiB minimum free per GPU. Most requests reused
 99.62% of their input. See [Phase 2 results](REPORT-PHASE2.md) for the cold
 and appended measurements, memory pressure and limits on interpreting them.
@@ -78,8 +86,16 @@ bash "$d/deploy.sh"        # starts the default in the background and waits for 
 bash "$d/check-health.sh"
 ```
 
-Use `bash "$d/start-server.sh"` for foreground operation or add `--background`
-for PID-managed startup. Explicit profile names still work. A normal launch
+For foreground operation choose one of the following commands. Append
+`--background` for PID-managed startup.
+
+```bash
+bash deploy/dual-v100-glimmer/start-server.sh phase2-prefill-128k
+bash deploy/dual-v100-glimmer/start-server.sh phase2-prefill-192k
+bash deploy/dual-v100-glimmer/start-server.sh phase2-prefill-256k
+```
+
+Omitting the profile selects 256K. A normal launch
 requires both cards and the port to be free. A running trial with the same
 arguments needs no restart. Keep host paths in the ignored `config.env`.
 
@@ -101,8 +117,8 @@ logs in `LOG_DIR` and run the opposite command. A switch selects that run only.
 Future launches without a profile use Phase 2. For a binary rollback, see
 [the report](REPORT-PHASE2.md); the original binary cannot run this 4096 chunk.
 
-Other Phase 2 profiles are explicit controls: `phase2-prefill-192k`,
-`phase2-fp16-128k` and `phase2-native-256k` (draft disabled).
+The separate experimental controls are `phase2-fp16-128k` (FP16 KV)
+and `phase2-native-256k` (draft disabled).
 
 ## Phase 1 profiles
 
@@ -133,7 +149,7 @@ Key findings encoded in these profiles (do not "fix" without reading REPORT.md):
 
 ## Generation defaults
 
-All eight profiles use the following settings in the ignored `config.env`.
+All profiles use the following settings in the ignored `config.env`.
 Restart the service after changing them.
 
 ```bash
@@ -184,9 +200,9 @@ SERVE_HOST=0.0.0.0
 ONECAT_API_KEY=REPLACE_WITH_YOUR_PRIVATE_KEY
 ```
 
-Run `bash deploy/dual-v100-glimmer/test-config.sh` to check the power
-thresholds for all eight profiles using simulated GPU readings. The test
-also verifies that the launcher rejects a wildcard bind without a key.
+Run `bash deploy/dual-v100-glimmer/test-config.sh` to compare the production
+arguments and check the power thresholds for all profiles using simulated
+GPU readings. The test also checks that a wildcard bind requires a key.
 It does not start the model or change GPU settings.
 
 First start auto-packs safetensors into `ONECAT_CACHE_DIR`
