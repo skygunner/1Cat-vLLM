@@ -603,3 +603,67 @@ contains REPLAY.md, raw responses, GPU samples, port patch, source and
 logs. Run bash check.sh in a fresh extraction for offline verification.
 Archive SHA-256 is
 `9465df3fec26e579e34a45485469b28a97d4ed966010bd25be61906b1ab95a20`.
+
+## P10 · Edited suffixes in long SWA prompts
+
+P10-1 resolves the P9-2 miss. Tokenizing the original three requests
+gave common prefixes of 131062 and 196592 tokens. With 16-token pages
+the last reusable positions were 131056 and 196592. The first replay
+snapshot at 131072 already included ten changed tokens. Its last EOS
+was in that same page, so no earlier turn checkpoint existed. The next
+usable state was the periodic one at 65536. The aligned second prompt
+already had a usable replay snapshot.
+
+P10-2 adds a low-priority snapshot one page earlier for SWA tails with
+periodic checkpoints and a partial replay page containing EOS. Skip it
+if the planner already found a turn, the page is cached or planned, or
+free slots would leave no room for the answer. The check uses free slots
+at planning time. Concurrent admissions and cache pressure can still
+evict the extra state. No new pool, chunk split or runtime switch.
+
+Replay P9-2 warm, cold and mid in order on fresh servers, then continue
+the candidate to final without restarting. Both arms used the integrated
+production CUDA library, TP2 and the same requests. One sample per arm.
+
+| Input | Arm | Cached | Computed | Computed tok/s | TTFT s |
+|---:|---|---:|---:|---:|---:|
+| 131078 | Production | 144 | 130934 | 2221.61 | 58.939 |
+| 131078 | Candidate | 144 | 130934 | 2203.10 | 59.433 |
+| 196608 | Production | 65536 | 131072 | 1767.05 | 74.177 |
+| 196608 | Candidate | 131056 | 65552 | 1599.57 | 40.987 |
+| 262149 | Candidate | 196592 | 65557 | 1355.56 | 48.363 |
+
+All five returned 62583. Skipping 65520 shared tokens cut mid TTFT
+by 44.7%. The remaining tokens attend to a longer average prefix,
+so computed throughput fell. No claim of faster cold prefill or faster
+256K attention. The final request has no new paired production sample.
+
+P10-3 screened two isolated D128 variants on one V100 with CUDA events
+in production / candidate / candidate / production order. The nine
+shapes crossed Q 4096, 1792 and 2304 with KV 65536, 131072 and 262144.
+Both matched all recorded production outputs exactly. Loading only
+scales through the read-only cache changed elapsed time by −0.39% to
++2.13%. Reusing full-tile page offsets for scales changed it by −0.51%
+to +5.14%. Neither improved any 262144 case. Discard both experiments.
+
+P10-4 repeated the four 8344-token sequence checks after each chain.
+All eight passed. Production / candidate mean TTFT was 2.788 / 2.805 s
+and total delivered tokens per decode second was 365.43 / 364.29.
+These are short smoke tests with different cache histories. Production
+was restored, both hashes matched and the control returned 73921.
+
+The scheduler regression failed at 65536 before the patch. It now
+asserts 131056 with eight slots and the original 65536 with three.
+Run with the SM70 library configured:
+
+```sh
+cargo test --manifest-path crates/Cargo.toml --locked --release -p onecat-engine --lib
+cargo fmt --manifest-path crates/Cargo.toml --all -- --check
+```
+
+357 passed, six ignored, formatting clean. No full workspace CI, soak
+or other GPU models tested. Local evidence archive in phase3 is
+`p10-020aac7754.tar.gz`. Extract into an empty directory and run
+`sha256sum -c SHA256SUMS && bash check.sh` for offline verification.
+Archive SHA-256 is
+`9dcb57b0dc6cc305b9078524e5e47ce661edb91b52ee6c9a0115afe75db9fa64`.
