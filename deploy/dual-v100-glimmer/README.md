@@ -29,9 +29,10 @@ follow-up comparisons. Its experimental kernels are excluded.
 ## Phase 3 runtime with the Phase 2 default profile
 
 Use `dual-v100-glimmer` as the single development and deployment baseline.
-The deployed runtime at `19d70000fd` retains #2203 and the KV budget fixes,
+The deployed P10 runtime at `22eef0df7d` retains #2203 and the KV budget fixes,
 adds #2204 TP2 prefill overlap with Gate-Up and Down reuse, and includes
-the P4 through P8 long INT8 Split-KV path. Earlier experiment branches
+the P4 through P8 long INT8 Split-KV path. P10 retains a spare SWA snapshot
+for edited long prompts when slots allow. Earlier experiment branches
 are historical controls. Build the executable and library together.
 See the [acceptance record](REPORT-PHASE3.md#production-baseline).
 

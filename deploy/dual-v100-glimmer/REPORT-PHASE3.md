@@ -2,10 +2,10 @@
 
 ## Production baseline
 
-The current dual-V100 production runtime is `19d70000fd` on
-`dual-v100-glimmer`. Future experiments start here. This supersedes
-the earlier deployment decisions below. The operator requested a single
-integrated baseline despite the small long-context regressions in P9.
+The active P10 executable is built from `22eef0df7d` on
+`dual-v100-glimmer`. It adds the edited-suffix SWA fix to `19d70000fd`
+and uses the same CUDA library. The operator approved promotion after
+the P10 experiments below. See P11-0 for restoration and verification.
 
 The build retains upstream #2203, the budget repair and the 256K profile.
 It adds #2204 at 622d2925be with Gate-Up and Down reuse through 9228055d26.
@@ -13,7 +13,7 @@ The D128 kernel matches 9719dc7d9d, including the P4 Q4096 split, P6
 softmax correction and P8 Q1792/2304 paths. Upstream Q512 sliding-window
 speed thresholds remain intact. P9 experimental kernels are excluded.
 
-Targeted verification passed 13 Rust parts tests, test_row_copies,
+Before P10, targeted verification passed 13 Rust parts tests, test_row_copies,
 test_gemm_moe_norm, test_prefill_d128 and 17 longkv cases. Formatting,
 hygiene, ELF and strict PTX checks passed (2715 kernels). A 4470-token
 Nsight Systems run of this binary pair showed 52 launches each at grid X
@@ -24,7 +24,7 @@ A cold 69578-token production check returned 62583 with zero cache hits
 and 27.737 s prefill. This crosses the 64K threshold. The 128K threshold
 was covered by operator tests only in this deployment.
 
-To recover the previous runtime, stop the service and restore both files
+To recover the historical pre-#2204 runtime, stop the service and restore both files
 from the verified local production-19d70000fd/rollback archive. The source
 snapshot is rollback/glimmer-before-2204. The profile rollback command
 alone changes settings only.
@@ -667,3 +667,90 @@ or other GPU models tested. Local evidence archive in phase3 is
 `sha256sum -c SHA256SUMS && bash check.sh` for offline verification.
 Archive SHA-256 is
 `9dcb57b0dc6cc305b9078524e5e47ce661edb91b52ee6c9a0115afe75db9fa64`.
+
+## P11-0 · Production and upstream review
+
+The installed executable matched the tested P10 SHA-256
+`b85488ce350f9ba310e4e41feb5c48bf5677bdfca530e851e12c3eba36df2703`.
+The unchanged CUDA library SHA-256 is
+`74e8944bfe2f0356017898cb7beec6c42217a090691620b14e68f09addcc4942`.
+The first two 4470-token requests returned 73921 with 0 and 4464 hits.
+The local phase3 archive `production-22eef0df7d.tar.gz` contains both
+executables, the shared library and SHA256SUMS. Extract separately and
+run `sha256sum -c SHA256SUMS`. With no requests in flight, stop the
+managed service and install `previous/onecat` for 19d70000fd or
+`p10/onecat` for P10 into `crates/target/release/onecat`. Verify the
+shared library in `build/cpp`, restart and repeat the smoke check.
+
+Reviewed 42 commits by the fork owner outside main. Submitted #2260
+(SWA) and #2261 (D128) as drafts against dda0dd0ef4. Both are separate
+from production. Gate-Up and Down reuse require the unmerged #2204
+parts path. Excluded deployment profiles, reports, merge commits,
+superseded intermediate patches and experiment-only workspace changes.
+
+The main retest for #2236 used unmodified dda0dd0ef4 with #2239, TP2,
+utilization 0.98, eight slots and the original strict limits. Resident
+blocks were 38047 at 200704 and 36825 at 266240. Both limits held and
+each pair of 4470-token checks returned 73921 with 0 then 4464 hits.
+No TP1 vision or full-context request in that retest.
+
+## P11-1 · D128 split counts
+
+Two different comparisons matter. Against upstream dda0dd0ef4 on one
+V100, draft #2261 reduced elapsed time for eight of nine shapes, with
+Q4096/KV262144 at 144.939 → 137.594 ms. Q1792/KV65536 regressed 3.48%.
+The default CTest, 17 longkv cases and strict PTX audit passed.
+P10 already includes this tuning.
+
+Against P10, tested the current dispatch and splits 3, 4, 5, 6, 8, 10
+where they fit 256 MiB. Forward and reverse CUDA-event scans covered
+Q 1792/2304/4096 and KV 65536/131072/262144. Max absolute difference
+was 3.815e-6. The largest apparent saving was 0.57% at 2304/131072
+with three splits. No meaningful 262144 improvement. Keep P10.
+
+## P11-2 · Repeated NVFP4 unpacking
+
+Synthetic TP2 local shapes on GPU 1, FP16 cuBLAS GEMM with FP32 compute,
+same inputs and weights. Mean of six five-sample medians per mode.
+Split rows were 1792 + 2304. This isolates the cost of unpacking weights
+and excludes activation and communication.
+
+| Projection | Unpack twice, split ms | Unpack once, split ms | Unpack once, whole ms |
+|---|---:|---:|---:|
+| Gate-Up | 12.899 | 12.292 | 12.290 |
+| Down | 6.299 | 6.174 | 6.505 |
+
+The split outputs matched bitwise. Whole Down differed by up to
+0.0078125. Keeping both unpacked weights saved 0.732 ms per pair here.
+Production already reuses them when workspace and auxiliary storage
+permit. The Gate-Up scratch fallback can still require re-unpacking
+Down. This probe does not measure how often that fallback runs.
+
+## P11-3 and P11-4 · Rolling suffixes and acceptance
+
+On fresh servers, start at 16388 tokens, append 1120 four times and
+revisit the first prompt. The experimental scheduler also allowed the
+extra tail after an 8192-token or longer hit without a new periodic
+checkpoint. All twelve responses returned 62583.
+
+| Request | P10 hit | Trial hit | P10 / trial TTFT ms |
+|---|---:|---:|---:|
+| 1 | 0 | 0 | 5737 / 5752 |
+| 2 | 16368 | 16368 | 522 / 525 |
+| 3 | 16368 | 17488 | 858 / 528 |
+| 4 | 17488 | 17488 | 878 / 879 |
+| 5 | 18608 | 18608 | 883 / 884 |
+| Revisit | 16384 | 16384 | 32 / 31 |
+
+Only the third request gained. The next two still missed 1120 shared
+tokens each. The trial passed 358 engine tests with six ignored.
+The four sequence probes per arm passed, mean TTFT 2.807 / 2.807 s,
+delivered decode tok/s 373.63 / 373.67. One short chain per arm.
+Keep the trial as a patch until later-turn retention is understood.
+Restored P10 and verified its hashes, readiness and both control answers.
+No new cold 256K run, full workspace CI or extended soak.
+
+Local phase3 evidence archive `p11-22eef0df7d.tar.gz` includes raw
+responses, timing logs, harness sources and the trial diff. Extract
+into a fresh directory and run `bash check.sh` for offline checks.
+SHA-256 `0c6f927cf0e6316921aaea5fc6b478bf1c0a89af0d02822ff8cbbe91d65d2612`.
