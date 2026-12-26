@@ -11,12 +11,12 @@ use onecat_ops::{
     Comm, DeviceBuffer, DeviceMutPtr, DevicePtr, OnecatCommSandwichNormDesc, OnecatStream, Session,
 };
 
+use crate::StepInput;
 use crate::blocks::dflash2::DFlash2Shared;
 use crate::blocks::parts::{
     DenseCost, InTwoParts, cut_row, min_rows_in_parts, most_rows_of_a_part, run_in_two_parts,
 };
 use crate::blocks::{LayerCancelPacer, PagedKvArena};
-use crate::{LinearWeight, StepInput};
 
 use super::layers::write_kv_and_attend;
 use super::projections::{forward_row_parallel_dp, project_qkvg, project_swiglu_mlp, split_qkvg};
@@ -354,24 +354,35 @@ impl TwoParts<'_> {
     }
 }
 
-/// The two matrices of a block, unpacked at the end of the workspace.
+/// Workspace offsets of unpacked matrices shared by both parts.
+#[derive(Debug, PartialEq)]
 struct Kept {
-    /// What is left of the workspace in front of them.
-    before: usize,
-    first: DeviceMutPtr,
-    last: DeviceMutPtr,
+    first: usize,
+    /// None means Down is unpacked into d_gate_up on each part.
+    last: Option<usize>,
 }
 
 impl Kept {
-    fn both(first: &LinearWeight, last: &LinearWeight, workspace: &DeviceBuffer) -> Option<Self> {
-        let (a, b) = (first.unpacked_bytes()?, last.unpacked_bytes()?);
-        let last_at = workspace.len().checked_sub(b)? / 256 * 256;
-        let first_at = last_at.checked_sub(a)? / 256 * 256;
+    fn both(a: usize, b: usize, workspace: usize) -> Option<Self> {
+        let last = workspace.checked_sub(b)? / 256 * 256;
+        let first = last.checked_sub(a)? / 256 * 256;
         Some(Self {
-            before: first_at,
-            first: DeviceMutPtr::from_buf_offset(workspace, first_at),
-            last: DeviceMutPtr::from_buf_offset(workspace, last_at),
+            first,
+            last: Some(last),
         })
+    }
+
+    fn plan(a: usize, b: usize, workspace: usize, gate_up: Option<usize>) -> Option<Self> {
+        Self::both(a, b, workspace).or_else(|| {
+            (a <= workspace && b <= gate_up?).then_some(Self {
+                first: 0,
+                last: None,
+            })
+        })
+    }
+
+    fn reuse_last(&self, part: usize) -> bool {
+        part > 0 && self.last.is_some()
     }
 }
 
@@ -407,14 +418,24 @@ impl InTwoParts for Pass<'_> {
         } else {
             (&l.mlp_gate_up_proj, &l.mlp_down_proj)
         };
-        // Both parts multiply with the same two matrices one after the other: the first part
-        // unpacks them, the second one finds them at the end of the workspace.
-        let kept = Kept::both(first, last, &sc.d_workspace).filter(|_| self.long_parts());
-        let ws_bytes = kept.as_ref().map_or(sc.d_workspace.len(), |k| k.before);
+        let kept = if self.long_parts()
+            && let (Some(a), Some(b)) = (first.unpacked_bytes(), last.unpacked_bytes())
+        {
+            Kept::plan(
+                a,
+                b,
+                sc.d_workspace.len(),
+                (!attention).then_some(sc.d_gate_up.len()),
+            )
+        } else {
+            None
+        };
+        let ws_bytes = kept.as_ref().map_or(sc.d_workspace.len(), |k| k.first);
         let ws_ptr = DeviceMutPtr::from_buf(&sc.d_workspace);
         if let Some(kept) = &kept {
+            let kept_first = DeviceMutPtr::from_buf_offset(&sc.d_workspace, kept.first);
             let into = DeviceMutPtr::from_buf(&sc.d_gate_up);
-            first.forward_keep(call.sess, input, into, rows, kept.first, p > 0, stream)?;
+            first.forward_keep(call.sess, input, into, rows, kept_first, p > 0, stream)?;
             if attention {
                 split_qkvg(sc, rows, q_dim, kv_dim, stream)?;
             } else {
@@ -467,7 +488,21 @@ impl InTwoParts for Pass<'_> {
             DevicePtr::from_buf(&sc.d_mlp_mid)
         };
         if let Some(kept) = &kept {
-            return last.forward_keep(call.sess, from, sums, rows, kept.last, p > 0, stream);
+            // SiLU finishes reading gate/up on this stream before Down unpacks. The next
+            // part overwrites it with activations again. Row exchanges touch neither buffer.
+            let dest = match kept.last {
+                Some(at) => DeviceMutPtr::from_buf_offset(&sc.d_workspace, at),
+                None => DeviceMutPtr::from_buf(&sc.d_gate_up),
+            };
+            return last.forward_keep(
+                call.sess,
+                from,
+                sums,
+                rows,
+                dest,
+                kept.reuse_last(p),
+                stream,
+            );
         }
         forward_row_parallel_dp(
             call.sess,
@@ -555,6 +590,28 @@ impl InTwoParts for Pass<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_workspace_weights_survive_the_second_gate_up_projection() {
+        let both = Kept::plan(512, 256, 768, Some(256)).expect("both fit");
+        assert_eq!(both.last, Some(512));
+        assert!(!both.reuse_last(0));
+        assert!(both.reuse_last(1));
+
+        let mlp = Kept::plan(512, 256, 512, Some(256)).expect("exact fit");
+        assert_eq!(
+            mlp,
+            Kept {
+                first: 0,
+                last: None
+            }
+        );
+        assert!(!mlp.reuse_last(0));
+        assert!(!mlp.reuse_last(1));
+        assert_eq!(Kept::plan(512, 256, 511, Some(256)), None);
+        assert_eq!(Kept::plan(512, 256, 512, Some(255)), None);
+        assert_eq!(Kept::plan(512, 256, 512, None), None);
+    }
 
     fn part(first_row: usize, num_tokens: i32, first_seq: usize, num_seqs: i32) -> Part {
         Part {
