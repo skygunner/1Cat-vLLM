@@ -7,9 +7,11 @@ short-request checks and experimental branches.
 
 ## Hardware scope and source history
 
-This branch publishes the P1–P8 integration against upstream `1d2d3ab242`.
+This branch builds on the P1–P8 integration against upstream `1d2d3ab242`.
 The Rust and CUDA trees at `f92cbeabe5` match the local production build
-`19d70000fd`. Historical reports use the original local commit IDs and
+`19d70000fd`. Commit `be395874cc` adds the P10 SWA checkpoint fix, and
+`9a057f279a` adds shared authentication and the 150 W minimum. P11
+experiments remain excluded. Historical reports use local commit IDs and
 archive names. Machine-local archives and rollback binaries stay on the
 test host. This distribution defaults to `$HOME/models`. Set the paths in
 `config.env` or export them before starting the service.
@@ -136,6 +138,19 @@ send `Authorization: Bearer <key>` or `x-api-key: <key>` for
 alias defaults to `muse-glimmer-1.5-30b`. The service uses plain HTTP.
 Restrict access to trusted hosts. Health, readiness and metrics endpoints
 remain public.
+
+To enable LAN access, edit the two existing entries in `config.env` after
+installing. Replace the placeholder with a unique key before starting.
+
+```bash
+SERVE_HOST=0.0.0.0
+ONECAT_API_KEY=REPLACE_WITH_YOUR_PRIVATE_KEY
+```
+
+Run `bash deploy/dual-v100-glimmer/test-config.sh` to check the power
+thresholds for all eight profiles using simulated GPU readings. The test
+also verifies that the launcher rejects a wildcard bind without a key.
+It does not start the model or change GPU settings.
 
 First start auto-packs safetensors into `ONECAT_CACHE_DIR`
 (baseline pack ≈53s; DFlash-2 pack ≈77s; both cached afterwards, load ≈3s).
