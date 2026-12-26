@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::chat_template::TemplateMessage;
 use crate::grammar::{StructuredConstraint, validate_json_response};
 use crate::metrics::ActiveRequestGuard;
+use crate::openai_types::CompletionTimings;
 use crate::otel::ActiveRequestSpan;
 use crate::parsers::{OutputStreamParser, ParsedEvent};
 use crate::responses::responses_store::{
@@ -67,6 +68,7 @@ pub struct ResponsesStreamDriver {
     input_tokens: usize,
     cached_tokens: usize,
     output_tokens: usize,
+    timings: Option<CompletionTimings>,
     strict_constraint: Option<StructuredConstraint>,
     matched_stop: Option<String>,
     started: bool,
@@ -96,6 +98,7 @@ impl ResponsesStreamDriver {
             input_tokens,
             cached_tokens: 0,
             output_tokens: 0,
+            timings: None,
             strict_constraint: None,
             matched_stop: None,
             started: false,
@@ -232,6 +235,10 @@ impl ResponsesStreamDriver {
         (out, pending)
     }
 
+    fn usage(&self) -> ResponseUsage {
+        ResponseUsage::with_cache(self.input_tokens, self.cached_tokens, self.output_tokens)
+    }
+
     pub(crate) fn emit_terminal(
         &mut self,
         pending: PendingResponseTerminal,
@@ -263,11 +270,8 @@ impl ResponsesStreamDriver {
             model: self.model.clone(),
             output: self.completed_items.clone(),
             output_text: self.full_output_text.clone(),
-            usage: ResponseUsage::with_cache(
-                self.input_tokens,
-                self.cached_tokens,
-                self.output_tokens,
-            ),
+            usage: self.usage(),
+            timings: self.timings,
         };
         self.push_ev(&mut out, event_name, json!({ "response": resp }));
         self.finished = true;
@@ -348,19 +352,12 @@ impl ResponsesStreamDriver {
             "error": { "code": code, "message": message },
             "output": self.completed_items,
             "output_text": self.full_output_text,
-            "usage": ResponseUsage::with_cache(
-                self.input_tokens,
-                self.cached_tokens,
-                self.output_tokens,
-            ),
+            "usage": self.usage(),
         });
         if let Some(ref prev_id) = self.previous_response_id
             && let Some(map) = resp.as_object_mut()
         {
-            map.insert(
-                "previous_response_id".to_string(),
-                Value::String(prev_id.clone()),
-            );
+            map.insert("previous_response_id".to_string(), json!(prev_id));
         }
         self.push_ev(out, "response.failed", json!({ "response": resp }));
     }
@@ -736,6 +733,7 @@ pub(crate) fn stream_responses_sse(
                             .push_back(Event::default().event(ev_name).data(data));
                     }
                     if let Some(fr) = tok.finish_reason {
+                        st.driver.timings = CompletionTimings::from_token(&tok);
                         let (terminal_evs, ok) = finalize_responses_stream_turn(
                             &mut st.driver,
                             fr,

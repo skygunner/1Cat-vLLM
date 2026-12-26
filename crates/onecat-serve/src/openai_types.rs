@@ -295,7 +295,7 @@ pub(crate) use crate::openai::openai_prompt::{openai_error, openai_stream_eof_er
 #[path = "openai_usage.rs"]
 mod openai_usage;
 pub(crate) use openai_usage::fallback_request_telemetry;
-pub use openai_usage::{CompletionTokensDetails, ContextUsage, Usage};
+pub use openai_usage::{CompletionTimings, CompletionTokensDetails, ContextUsage, Usage};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct OpenAiFunctionCall {
@@ -358,6 +358,8 @@ pub struct ChatCompletionResponse {
     pub model: String,
     pub choices: Vec<ChatChoice>,
     pub usage: Usage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timings: Option<CompletionTimings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<ResponseMetrics>,
 }
@@ -393,6 +395,8 @@ pub struct ChatCompletionChunk {
     pub model: String,
     pub choices: Vec<ChatChunkChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub timings: Option<CompletionTimings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<ResponseMetrics>,
@@ -415,6 +419,8 @@ pub struct CompletionResponse {
     pub created: u64,
     pub model: String,
     pub choices: Vec<CompletionChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timings: Option<CompletionTimings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
 }
@@ -675,6 +681,7 @@ pub(crate) async fn collect_chat_handle_with(
 
 #[derive(Default)]
 pub(crate) struct CollectedCompletionChoice {
+    pub timings: Option<CompletionTimings>,
     pub full_text: String,
     pub finish: Option<FinishReason>,
     pub completion_tokens: usize,
@@ -760,6 +767,7 @@ pub(crate) async fn collect_completion_handle_with(
         out.full_text.push_str(&tok.text_delta);
         out.completion_tokens = tok.completion_tokens;
         if let Some(fr) = tok.finish_reason {
+            out.timings = CompletionTimings::from_token(&tok);
             out.finish = Some(fr);
             break;
         }

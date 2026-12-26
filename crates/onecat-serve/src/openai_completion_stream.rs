@@ -175,6 +175,7 @@ pub(crate) fn stream_completion_sse(
                                 token_ids: None,
                                 finish_reason: None,
                             }],
+                            timings: None,
                             usage: None,
                         };
                         if let Ok(payload) = serde_json::to_string(&echo_chunk) {
@@ -196,6 +197,7 @@ pub(crate) fn stream_completion_sse(
                     let token_ids =
                         (st.return_token_ids && tok.token_id >= 0).then(|| vec![tok.token_id]);
                     let chunk = CompletionResponse {
+                        timings: crate::openai_types::CompletionTimings::from_token(&tok),
                         id: st.req_id.clone(),
                         object: "text_completion",
                         created: st.created,
@@ -232,6 +234,7 @@ pub(crate) fn stream_completion_sse(
                         st.guard.mark_ok();
                         if st.include_usage && !st.continuous_usage_stats {
                             let usage_chunk = CompletionResponse {
+                                timings: None,
                                 id: st.req_id.clone(),
                                 object: "text_completion",
                                 created: st.created,

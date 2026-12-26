@@ -150,6 +150,8 @@ pub struct ResponsesResponse {
     pub output: Vec<Value>,
     pub output_text: String,
     pub usage: ResponseUsage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timings: Option<crate::openai_types::CompletionTimings>,
 }
 
 pub fn build_responses_body(
@@ -278,6 +280,7 @@ fn build_responses_body_with_incomplete(
         output,
         output_text: parsed.content,
         usage: ResponseUsage::with_cache(input_tokens, cached_tokens, output_tokens),
+        timings: None,
     }
 }
 
@@ -617,6 +620,7 @@ pub async fn responses_handler(
         Err(resp) => return *resp,
     };
     let CollectedResponse {
+        timings,
         full_text,
         finish,
         matched_stop,
@@ -676,6 +680,7 @@ pub async fn responses_handler(
         completion_tokens,
     );
     body.previous_response_id = resolved_prev_id;
+    body.timings = timings;
     let resp_id_hdr = resp_id.clone();
     let commit = should_store.then(|| {
         ResponseStoreCommit::new(scope, resp_id, conversation_turns).with_items(storable_items)

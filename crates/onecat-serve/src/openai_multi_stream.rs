@@ -321,6 +321,7 @@ pub(crate) fn unfold_multi_sse(
                                 created: u.created,
                                 model: u.model.clone(),
                                 choices: Vec::new(),
+                                timings: None,
                                 usage: Some(usage),
                             })
                         } else {
@@ -330,6 +331,7 @@ pub(crate) fn unfold_multi_sse(
                                 created: u.created,
                                 model: u.model.clone(),
                                 choices: Vec::new(),
+                                timings: None,
                                 usage: Some(usage),
                                 metrics: None,
                             })
@@ -654,6 +656,7 @@ pub(crate) fn stream_multi_completion_sse(
                                     token_ids: None,
                                     finish_reason: None,
                                 }],
+                                timings: None,
                                 usage: None,
                             };
                             if let Ok(p) = serde_json::to_string(&echo_chunk)
@@ -688,6 +691,7 @@ pub(crate) fn stream_multi_completion_sse(
                                 token_ids,
                                 finish_reason: finish_str,
                             }],
+                            timings: None,
                             usage: continuous_usage_stats.then(|| {
                                 Usage::with_cache(
                                     prompt_len_total,

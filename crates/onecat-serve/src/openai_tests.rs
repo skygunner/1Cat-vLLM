@@ -717,6 +717,24 @@ fn issue_1944_chat_sse_emits_per_request_timings_and_spec_decode_metrics() {
     });
     let fin = driver.push_token_full(", 3", Some(FinishReason::Stop), 35, 32, 100, None, None);
     let usage_chunk: Value = serde_json::from_str(fin.last().unwrap()).unwrap();
+    let frames: Vec<Value> = fin
+        .iter()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    let timed: Vec<_> = frames.iter().filter_map(|v| v.get("timings")).collect();
+    assert_eq!(timed.len(), 1);
+    let t = timed[0];
+    assert_eq!(t["cache_n"], 32);
+    assert_eq!(t["prompt_n"], 3);
+    assert_eq!(t["prompt_ms"], 45.0);
+    assert_eq!(t["predicted_n"], 100);
+    assert_eq!(t["predicted_ms"], 250.0);
+    assert!((t["prompt_per_second"].as_f64().unwrap() - 3.0 / 0.045).abs() < 1e-9);
+    assert_eq!(t["predicted_per_second"], 396.0);
+    assert_eq!(t["draft_n"], 112);
+    assert_eq!(t["draft_n_accepted"], 71);
+    assert_eq!(t["prompt_per_second"], t["prefill_tokens_per_second"]);
+    assert_eq!(t["predicted_per_second"], t["decode_tokens_per_second"]);
     assert_eq!(usage_chunk["usage"]["prompt_tokens"], 35);
     assert_eq!(usage_chunk["usage"]["completion_tokens"], 100);
     assert!(
@@ -770,6 +788,9 @@ fn issue_1944_chat_sse_emits_per_request_timings_and_spec_decode_metrics() {
     });
     let fin2 = no_spec.push_token_full("ok", Some(FinishReason::Stop), 16, 0, 1, None, None);
     let u2: Value = serde_json::from_str(fin2.last().unwrap()).unwrap();
+    let last: Value = serde_json::from_str(&fin2[fin2.len() - 2]).unwrap();
+    assert!(last["timings"].get("draft_n").is_none());
+    assert!(last["timings"].get("predicted_per_second").is_none());
     assert!(u2["usage"]["timings"]["prefill_s"].is_number());
     assert!(u2.get("metrics").is_none());
 }

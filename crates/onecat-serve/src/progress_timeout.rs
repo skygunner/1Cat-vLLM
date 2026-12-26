@@ -105,6 +105,7 @@ pub(crate) fn with_sse_headers(mut resp: Response) -> Response {
 }
 
 pub(crate) struct CollectedResponse {
+    pub timings: Option<crate::openai_types::CompletionTimings>,
     pub full_text: String,
     pub finish: FinishReason,
     pub matched_stop: Option<String>,
@@ -146,6 +147,7 @@ pub(crate) async fn collect_responses_nonstream_with_progress(
     let mut finish: Option<FinishReason> = None;
     let mut matched_stop: Option<String> = None;
     let mut completion_tokens = 0usize;
+    let mut timings = None;
     let mut cached_tokens = 0usize;
     let mut first_tok_t: Option<Instant> = None;
     let mut last_tok_t: Option<Instant> = None;
@@ -170,11 +172,14 @@ pub(crate) async fn collect_responses_nonstream_with_progress(
             cached_tokens = cached_tokens.max(tok.cached_tokens);
             full_text.push_str(&tok.text_delta);
             completion_tokens = tok.completion_tokens;
+            if let Some(fr) = tok.finish_reason {
+                timings = crate::openai_types::CompletionTimings::from_token(&tok);
+                finish = Some(fr);
+            }
             if tok.matched_stop.is_some() {
                 matched_stop = tok.matched_stop;
             }
-            if let Some(fr) = tok.finish_reason {
-                finish = Some(fr);
+            if finish.is_some() {
                 break;
             }
         }
@@ -217,6 +222,7 @@ pub(crate) async fn collect_responses_nonstream_with_progress(
     Ok((
         guard,
         CollectedResponse {
+            timings,
             full_text,
             finish,
             matched_stop,

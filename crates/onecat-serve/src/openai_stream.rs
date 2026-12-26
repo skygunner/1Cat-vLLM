@@ -17,8 +17,8 @@ use crate::metrics::ActiveRequestGuard;
 use crate::openai::openai_prompt::finish_reason_error_spec;
 pub(crate) use crate::openai_completion_stream::{CompletionSseMeta, stream_completion_sse};
 use crate::openai_types::{
-    ChatChunkChoice, ChatCompletionChunk, ChatDelta, OpenAiFunctionCallDelta, OpenAiToolCallDelta,
-    ResponseMetrics, Usage, UsageTimings, format_chat_token_logprob,
+    ChatChunkChoice, ChatCompletionChunk, ChatDelta, CompletionTimings, OpenAiFunctionCallDelta,
+    OpenAiToolCallDelta, ResponseMetrics, Usage, UsageTimings, format_chat_token_logprob,
 };
 use crate::otel::ActiveRequestSpan;
 use crate::parsers::{OutputStreamParser, ParsedEvent, bounded_preview};
@@ -63,6 +63,7 @@ pub struct ChatSseDriver {
     pending_token_ids: Vec<i32>,
     output_preview: String,
     request_telemetry: Option<RequestTelemetry>,
+    fallback_timings: Option<UsageTimings>,
     max_context: Option<usize>,
 }
 
@@ -96,6 +97,7 @@ impl ChatSseDriver {
             pending_token_ids: Vec::new(),
             output_preview: String::new(),
             request_telemetry: None,
+            fallback_timings: None,
             max_context: None,
         }
     }
@@ -315,7 +317,7 @@ impl ChatSseDriver {
             self.cached_tokens,
             self.completion_tokens,
         )
-        .with_timings(timings)
+        .with_timings(timings.or_else(|| self.fallback_timings.clone()))
         .with_context(self.max_context.map(|max| {
             crate::openai_types::ContextUsage::new(self.prompt_tokens, self.completion_tokens, max)
         }))
@@ -339,6 +341,7 @@ impl ChatSseDriver {
             model: self.model.clone(),
             choices: Vec::new(),
             usage: Some(self.final_usage()),
+            timings: None,
             metrics: self.final_metrics(),
         };
         if let Ok(s) = serde_json::to_string(&chunk) {
@@ -371,6 +374,7 @@ impl ChatSseDriver {
                     finish_reason: None,
                 }],
                 usage: self.usage_if(self.continuous_usage_stats),
+                timings: None,
                 metrics: None,
             };
             if let Ok(s) = serde_json::to_string(&chunk) {
@@ -469,6 +473,7 @@ impl ChatSseDriver {
                 finish_reason: None,
             }],
             usage: self.usage_if(self.continuous_usage_stats),
+            timings: None,
             metrics: None,
         };
         if let Ok(s) = serde_json::to_string(&chunk) {
@@ -507,6 +512,14 @@ impl ChatSseDriver {
                 finish_reason: Some(finish_str),
             }],
             usage,
+            timings: self.request_telemetry.as_ref().and_then(|t| {
+                CompletionTimings::new(
+                    t,
+                    self.prompt_tokens,
+                    self.cached_tokens,
+                    self.completion_tokens,
+                )
+            }),
             metrics,
         };
         if let Ok(s) = serde_json::to_string(&chunk) {
@@ -603,28 +616,15 @@ pub(crate) fn stream_chat_sse(
 
                     let is_end = tok.finish_reason.is_some();
                     if is_end && !tok.finish_reason.is_some_and(FinishReason::is_error) {
-                        let telemetry = tok.telemetry.as_deref().cloned().unwrap_or_else(|| {
-                            let pf = st
-                                .first_tok_t
-                                .map_or(0.0, |ft| ft.duration_since(st.t_submit).as_secs_f64());
-                            let dec = match (st.first_tok_t, st.last_tok_t) {
-                                (Some(ft), Some(lt)) => {
-                                    lt.saturating_duration_since(ft).as_secs_f64()
-                                }
-                                _ => 0.0,
-                            };
-                            RequestTelemetry {
-                                queue_s: 0.0,
-                                prefill_s: pf,
-                                decode_s: dec,
-                                inference_s: pf + dec,
-                                ttft_s: pf,
-                                num_spec_steps: 0,
-                                num_draft_tokens: 0,
-                                num_accepted_draft_tokens: 0,
-                            }
-                        });
-                        st.driver.set_request_telemetry(telemetry);
+                        if let Some(t) = tok.telemetry.as_deref() {
+                            st.driver.set_request_telemetry(t.clone());
+                        } else {
+                            let fallback = crate::openai_types::fallback_request_telemetry(
+                                st.t_submit,
+                                (st.first_tok_t, st.last_tok_t),
+                            );
+                            st.driver.fallback_timings = UsageTimings::from_telemetry(&fallback);
+                        }
                     }
                     let lp = st
                         .want_logprobs

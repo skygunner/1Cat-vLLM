@@ -73,6 +73,7 @@ async fn test_multi_completion_sse_aggregates_prompt_cached_and_completion_usage
                 token_ids: None,
                 finish_reason: Some("stop"),
             }],
+            timings: None,
             usage: None,
         };
         tx.send(MultiSseMsg::Payload(serde_json::to_string(&chunk).unwrap()))
@@ -141,6 +142,7 @@ async fn test_rsi0016_multi_choice_timeout_single_indexed_error_after_content_an
                 token_ids: Some(vec![tid]),
                 finish_reason: finish,
             }],
+            timings: None,
             usage: None,
         })
         .unwrap()

@@ -157,10 +157,32 @@ JSON 为单层字段加一个 `tokens_scope` 对象。模型配置、引擎统�
 
 表中用量均为 int。`/v1/usage` 另有 `scope` 对象，包含表中除 `total_tokens` 外的五个字段名，值为 string 口径说明。缓存说明键含字面量点号，jq 取法为 `.scope["prompt_tokens_details.cached_tokens"]`。实际缓存数字位于嵌套对象 `.prompt_tokens_details.cached_tokens`。
 
-**单请求测量**。对 OpenAI Chat 请求读取返回的 `usage.prompt_tokens`、`usage.completion_tokens`、`usage.prompt_tokens_details.cached_tokens`。流式请求带上 `"stream_options":{"include_usage":true}` 并读取含 usage 的尾部事件。单选择响应提供 `usage.timings` 时，`queue_s`、`prefill_s`、`decode_s`、`inference_s`、`ttft_s` 分别为排队、预填充、解码、推理、首 token 耗时。时间缺失或分母不为正时将速率留空。
+### 单次请求的用量与速度
 
-- 未缓存预填充速率为 `(prompt_tokens - cached_tokens) / prefill_s`。缺少缓存信息时不能假设全部输入都是冷缓存。
-- 单选择、预填充产出首 token 时，解码平均速率为 `max(completion_tokens - 1, 0) / decode_s`。例如一次实测输出 1536 个 token，解码用时 4.710654318 秒，对应 325.86 token/s。不要用最后一步的速率代替它。
+Chat 和 Text Completions 的 OpenAI 用量字段为 `usage.prompt_tokens`、`usage.completion_tokens`、`usage.total_tokens` 与 `usage.prompt_tokens_details.cached_tokens`。Responses 使用 `usage.input_tokens`、`usage.output_tokens`、`usage.total_tokens` 与 `usage.input_tokens_details.cached_tokens`。计数为非负整数。
+
+速度使用 [llama.cpp 顶层 timings](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md#post-v1chatcompletions-openai-compatible-chat-completions-api) 扩展。只在单提示、单选择且有有效引擎计时的请求上输出。错误、截断的传输和多选择结果没有可合并的单次速率。正常达到输出上限仍有计时。
+
+| POST 路径 | 非流式 | 流式 |
+|---|---|---|
+| `/v1/chat/completions`、`/v1/completions` | 响应顶层 `timings` | 含 `finish_reason` 的结束帧顶层 `timings`，只发一次，与 `include_usage` 无关 |
+| `/v1/responses` | 响应顶层 `timings` | `response.completed` 或 `response.incomplete` 事件的 `response.timings` |
+
+Chat 和 Text 流式请求建议带上 `"stream_options":{"include_usage":true}`。普通模式的 `usage` 在后续 `choices: []` 尾帧，开启连续用量后读结束帧的累计值。客户端应读到 `[DONE]`，分别合并 `usage` 和 `timings`，避免后一帧覆盖前一帧。Chat 保留 `usage.timings`，其中 `queue_s`、`prefill_s`、`decode_s`、`inference_s`、`ttft_s` 为排队、预填充、解码、推理和首 token 耗时，单位秒。
+
+| `timings` 字段 | 类型、单位与口径 |
+|---|---|
+| `cache_n`、`prompt_n` | 非负整数，分别为复用和实际预填充的 token 数，合计等于输入总数 |
+| `predicted_n` | 非负整数，生成总数，包含首 token |
+| `prompt_ms`、`predicted_ms` | 非负数，毫秒。调度到首 token、首 token 到末 token，均排除排队时间 |
+| `prompt_per_second`、`predicted_per_second` | 正数，token/s。分别为 `1000 × prompt_n / prompt_ms` 和 `1000 × (predicted_n - 1) / predicted_ms`，与 [llama.cpp 解码步数](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-common.h) 一致 |
+| `prompt_per_token_ms`、`predicted_per_token_ms` | 正数，ms/token，分别为 1000 除以对应速率 |
+| `prefill_tokens_per_second`、`decode_tokens_per_second` | Tarnik 兼容别名，和两项 `*_per_second` 速率同值、同时省略 |
+| `draft_n`、`draft_n_accepted` | 非负整数，有草稿时提供，分别为本次推测解码提出、接受的草稿 token 数 |
+
+首 token 在预填充末尾产生。某阶段没有实际工作量或耗时为零时省略该阶段的速率、别名和单 token 耗时。只请求一个 token 的能力探测通常看不到解码速率。服务级 `last_*_tps` 为最近一步的速度，不能填入单请求测量。
+
+实测示例中输入 1149 个 token，复用 1136 个，预填充 13 个用时 23.57862 ms，得到 551.35 token/s。输出 384 个，解码 383 步用时 1416.196313 ms，得到 270.44 token/s。
 
 ## Prometheus 与前台终端
 
@@ -207,3 +229,25 @@ curl -fsS "$base/metrics" | grep '^llamacpp:'
 ```
 
 检查已配置密钥的服务时，可额外确认无凭据访问 `/props` 返回 401。不要通过切换生产服务的睡眠、排空或故障状态来测试上述异常分支。离线回归命令为 `cargo test --manifest-path crates/Cargo.toml --locked -p onecat-serve --lib telemetry`，构建环境见[部署指南](../sm70_deployment_guide.md)。
+
+## 单次生成验收
+
+沿用上面的配置。以下请求会消耗算力并预热缓存。检查两次相同提示的计数和速率，第二次是否复用取决于缓存策略。
+
+```bash
+payload=$(jq -nc --arg model "$SERVED_NAME" '{
+  model:$model, messages:[{role:"user",content:"List the integers from 1 to 200."}],
+  max_tokens:64, temperature:0, stream:true, stream_options:{include_usage:true}
+}')
+for run in 1 2; do
+  api_curl -fsS -H 'Content-Type: application/json' -d "$payload" "$base/v1/chat/completions" |
+    sed -n '/^data: \[DONE\]/d; s/^data: //p' |
+    jq -es 'map(select(.timings)) as $frames | $frames[0].timings as $t |
+      map(select(.usage))[-1].usage as $u |
+      if ($frames|length) == 1 and $t.cache_n == $u.prompt_tokens_details.cached_tokens
+        and $t.prompt_n + $t.cache_n == $u.prompt_tokens and $t.predicted_n == $u.completion_tokens
+      then $t else error("inconsistent timings or usage") end'
+done
+```
+
+离线回归使用 `cargo test --manifest-path crates/Cargo.toml --locked -p onecat-serve --lib issue_1944_chat_sse`。

@@ -143,13 +143,14 @@ pub async fn chat_completions_handler(
     };
 
     let prompt_len = prompt_tokens.len();
+    let max_ctx = state.engine.plan().max_context;
     span.record_tokens(prompt_len, 0);
     state.metrics.observe_prompt_prefix(&prompt_tokens);
 
     let max_tokens = match resolve_context_budget(
         prompt_len,
         req.max_completion_tokens.or(req.max_tokens),
-        state.engine.plan().max_context,
+        max_ctx,
         state.ops.config.default_max_tokens,
     ) {
         Ok(n) => n,
@@ -252,7 +253,7 @@ pub async fn chat_completions_handler(
                 ChatSseDriver::new(req_id, model, created, include_usage, prompt_len, parser)
                     .with_return_token_ids(return_token_ids)
                     .with_continuous_usage_stats(continuous_usage_stats)
-                    .with_max_context(state.engine.plan().max_context);
+                    .with_max_context(max_ctx);
             return stream_chat_sse(
                 handles.remove(0),
                 guard,
@@ -330,13 +331,16 @@ pub async fn chat_completions_handler(
         collected.iter().filter_map(|i| i.first_tok_t).min(),
         collected.iter().filter_map(|i| i.last_tok_t).max(),
     );
-    let single_telemetry = (collected.len() == 1).then(|| {
-        collected[0]
-            .telemetry
-            .clone()
-            .unwrap_or_else(|| crate::openai_types::fallback_request_telemetry(t_submit, timing))
-    });
     let max_cached_tokens = collected.iter().map(|i| i.cached_tokens).min().unwrap_or(0);
+    let single = (collected.len() == 1).then(|| &collected[0]);
+    let telemetry = single.and_then(|item| item.telemetry.as_ref());
+    let timings = telemetry
+        .and_then(|t| CompletionTimings::new(t, prompt_len, max_cached_tokens, comp_tokens));
+    let metrics = telemetry.and_then(ResponseMetrics::from_telemetry);
+    let usage_timings = single.and_then(|item| match &item.telemetry {
+        Some(t) => UsageTimings::from_telemetry(t),
+        None => UsageTimings::from_telemetry(&fallback_request_telemetry(t_submit, timing)),
+    });
     let mut reasoning_tokens_total: usize = 0;
     let mut choices = Vec::with_capacity(collected.len());
     for (index, item) in collected.into_iter().enumerate() {
@@ -421,20 +425,9 @@ pub async fn chat_completions_handler(
 
     finish_nonstream_metrics(&guard, &span, t_submit, timing, prompt_len, comp_tokens);
     let usage = Usage::with_cache(prompt_len, max_cached_tokens, comp_tokens)
-        .with_timings(
-            single_telemetry
-                .as_ref()
-                .and_then(crate::openai_types::UsageTimings::from_telemetry),
-        )
-        .with_context(Some(crate::openai_types::ContextUsage::new(
-            prompt_len,
-            comp_tokens,
-            state.engine.plan().max_context,
-        )))
+        .with_timings(usage_timings)
+        .with_context(Some(ContextUsage::new(prompt_len, comp_tokens, max_ctx)))
         .with_reasoning_tokens(reasoning_tokens_total);
-    let metrics = single_telemetry
-        .as_ref()
-        .and_then(crate::openai_types::ResponseMetrics::from_telemetry);
     let resp = ChatCompletionResponse {
         id: req_id,
         object: "chat.completion",
@@ -442,6 +435,7 @@ pub async fn chat_completions_handler(
         model,
         choices,
         usage,
+        timings,
         metrics,
     };
     guard.finish_ok();
@@ -700,6 +694,10 @@ pub async fn completions_handler(
         collected.iter().filter_map(|i| i.first_tok_t).min(),
         collected.iter().filter_map(|i| i.last_tok_t).max(),
     );
+    let timings = match collected.as_slice() {
+        [only] => only.timings,
+        _ => None,
+    };
     let mut cached_by_prompt: Vec<Option<usize>> = vec![None; prompt_count];
     let mut choices = Vec::with_capacity(collected.len());
     for (index, item) in collected.into_iter().enumerate() {
@@ -744,6 +742,7 @@ pub async fn completions_handler(
         created,
         model,
         choices,
+        timings,
         usage: Some(Usage::with_cache(
             prompt_len,
             total_cached_tokens,

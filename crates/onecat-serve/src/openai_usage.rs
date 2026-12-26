@@ -8,6 +8,84 @@ use serde::{Deserialize, Serialize};
 
 use crate::openai::openai_prompt::{PromptTokensDetails, UsageTimings};
 
+/// llama.cpp request timings. Tarnik rate aliases share the same measurements.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct CompletionTimings {
+    cache_n: usize,
+    prompt_n: usize,
+    prompt_ms: f64,
+    predicted_n: usize,
+    predicted_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_n: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_n_accepted: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_per_second: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    predicted_per_second: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_per_token_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    predicted_per_token_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prefill_tokens_per_second: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decode_tokens_per_second: Option<f64>,
+}
+
+impl CompletionTimings {
+    pub(crate) fn from_token(tok: &onecat_engine::TokenOutput) -> Option<Self> {
+        Self::new(
+            tok.telemetry.as_deref()?,
+            tok.prompt_tokens,
+            tok.cached_tokens,
+            tok.completion_tokens,
+        )
+    }
+
+    pub(crate) fn new(
+        t: &onecat_engine::RequestTelemetry,
+        prompt: usize,
+        cache_n: usize,
+        predicted_n: usize,
+    ) -> Option<Self> {
+        let has_draft = t.num_draft_tokens > 0;
+        let draft_n = has_draft.then_some(t.num_draft_tokens);
+        let draft_n_accepted = has_draft.then_some(t.num_accepted_draft_tokens);
+        let t = UsageTimings::from_telemetry(t)?;
+        let prompt_n = prompt.checked_sub(cache_n)?;
+        let prompt_ms = t.prefill_s * 1000.0;
+        let predicted_ms = t.decode_s * 1000.0;
+        if !prompt_ms.is_finite() || !predicted_ms.is_finite() {
+            return None;
+        }
+        let rate = |n: usize, seconds: f64| {
+            (n > 0 && seconds > 0.0)
+                .then(|| n as f64 / seconds)
+                .filter(|v| v.is_finite())
+        };
+        let pp = rate(prompt_n, t.prefill_s);
+        // Prefill produced the first token. Decode spans first to last token.
+        let tg = rate(predicted_n.saturating_sub(1), t.decode_s);
+        Some(Self {
+            cache_n,
+            prompt_n,
+            prompt_ms,
+            predicted_n,
+            predicted_ms,
+            draft_n,
+            draft_n_accepted,
+            prompt_per_second: pp,
+            predicted_per_second: tg,
+            prompt_per_token_ms: pp.map(|v| 1000.0 / v),
+            predicted_per_token_ms: tg.map(|v| 1000.0 / v),
+            prefill_tokens_per_second: pp,
+            decode_tokens_per_second: tg,
+        })
+    }
+}
+
 /// Reasoning-token details included in OpenAI `usage.completion_tokens_details`
 /// (1Cat-vLLM v1 parity: `completion_tokens_details.reasoning_tokens`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
