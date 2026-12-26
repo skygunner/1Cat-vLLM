@@ -203,6 +203,16 @@ impl ServeMetrics {
         self.served_completion_tokens.load(Ordering::Relaxed)
     }
 
+    /// Cumulative request prefill duration recorded by HTTP request timing summaries (seconds).
+    pub fn prefill_seconds_total(&self) -> f64 {
+        self.req_prefill_time_sum_us.load(Ordering::Relaxed) as f64 / 1e6
+    }
+
+    /// Cumulative request decode duration recorded by HTTP request timing summaries (seconds).
+    pub fn decode_seconds_total(&self) -> f64 {
+        self.req_decode_time_sum_us.load(Ordering::Relaxed) as f64 / 1e6
+    }
+
     pub fn observe_ttft(&self, dur: Duration) {
         let us = dur.as_micros().min(u64::MAX as u128) as u64;
         self.ttft_sum_us.fetch_add(us, Ordering::Relaxed);

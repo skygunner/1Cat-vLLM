@@ -192,6 +192,14 @@ docker run --gpus all --ipc=host \
 - **Anthropic Messages API**：`POST /v1/messages`（流式/非流式、`thinking`、`tool_use`）
 - **运维与 1Cat Studio 遥测**：`GET /health`、`GET /ready`、`GET /metrics`（Prometheus）、`GET /v1/1cat/status`
 
+### 探测兼容与遥测
+
+见[端点设计与只读验收](design/telemetry-endpoints.md)，包含路径和别名、字段类型、错误码、鉴权、采样口径及可执行示例。
+
+- 先查 `/ready` 和 `/v1/models`，再用 `/props` 获取上下文、量化、KV、分块与投机配置。
+- 运行中轮询 `/v1/telemetry`，累计用量查 `/v1/usage`。别名 `/api/usage/token` 返回遥测快照。单次请求请读响应的 `usage`。
+- 前台 TTY 每 5 秒检查一次，执行中或计数变化时显示最近步骤的 prefill、decode、前缀缓存、队列与 KV。后台日志不打印此状态行。
+
 ### 排查流式停顿和投机宽度
 
 单机 TP 下，长提示词与已开始输出的请求共存时，引擎按近期预填充耗时调整分块，块间允许解码。纯预填充仍使用配置的块大小。该策略会让长请求等待部分解码工作。评估时同时记录长请求首字时间、已有流的最大输出间隔和两者完成时间。
@@ -209,7 +217,7 @@ docker run --gpus all --ipc=host \
 
 ### 生产安全参数
 
-- `--api-key <SECRET>`：启用 `Authorization: Bearer` / `x-api-key` 鉴权（`/health`、`/ready`、`/metrics` 免鉴权）
+- `--api-key <SECRET>`：启用 `Authorization: Bearer` / `x-api-key` 鉴权（`/health`、`/v1/health`、`/api/health`、`/ready`、`/metrics`、`/v1/radix_digest` 免鉴权）
 - `--cors-allow-origin none`（或显式域名）：关闭默认 `*` CORS
 - `--max-body-mb 32` / `--max-queue-depth 256` / `--request-timeout-s 3000`：保护服务免受请求队列与内存耗尽
 - 多模态媒体默认禁止本地 `file://` 读取与私网 SSRF（仅在受控目录下按需配置 `--allowed-local-media-path`）

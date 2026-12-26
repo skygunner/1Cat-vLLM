@@ -41,6 +41,7 @@ mod router_proxy;
 pub mod sampling_defaults;
 mod shutdown_cut;
 pub mod status;
+pub mod telemetry;
 mod text_scan;
 pub mod thinking_budget;
 pub mod vision_input;
@@ -316,6 +317,7 @@ pub fn build_router_from_state(state: ServeState) -> Router {
         .route("/tokenize", post(tokenize_handler))
         .route("/metrics", get(metrics_handler))
         .with_state(state.clone())
+        .merge(telemetry::compat_routes(state.clone()))
         .merge(pd_api::pd_routes(state))
         .layer(axum::middleware::from_fn(pd_api::pd_peer_header_middleware));
     apply_ops_layers(router, ops)
@@ -368,6 +370,7 @@ pub async fn serve_http_with_ops(
     pd_api::attach_pd_client_if_configured(&engine, &ops_cfg)?;
     let state = ServeState::with_ops(engine, served_name.clone(), ops_cfg);
     let ops = Arc::clone(&state.ops);
+    telemetry::spawn_tty_status(state.clone());
     let app = build_router_from_state(state);
     let listener = TcpListener::bind((host, port)).await?;
     let addr = listener.local_addr()?;
@@ -376,7 +379,7 @@ pub async fn serve_http_with_ops(
         concat!(
             "[1Cat-vLLM ",
             env!("CARGO_PKG_VERSION"),
-            " SERVE] listening on http://{} (model={}, endpoints: /health, /ready, /v1/models, /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/responses, /v1/messages, /v1/messages/count_tokens, /v1/1cat/status, /v1/sm70/acceleration, /v1/radix_digest, /v1/sleep, /v1/wake, /v1/sleep_status, /v1/load_lora_adapter, /v1/unload_lora_adapter, /tokenize, /metrics)"
+            " SERVE] listening on http://{} (model={}, endpoints: /health, /ready, /v1/models, /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/responses, /v1/messages, /v1/messages/count_tokens, /v1/1cat/status, /v1/sm70/acceleration, /v1/radix_digest, /v1/sleep, /v1/wake, /v1/sleep_status, /v1/load_lora_adapter, /v1/unload_lora_adapter, /tokenize, /metrics, /props, /version, /v1/telemetry, /v1/usage, /api/tags, /api/ps, /api/show, /api/v1/models)"
         ),
         addr, served_name
     );
@@ -413,7 +416,7 @@ pub(crate) fn unix_now() -> u64 {
         .as_secs()
 }
 
-async fn health_handler(State(state): State<ServeState>) -> Response {
+pub(crate) async fn health_handler(State(state): State<ServeState>) -> Response {
     if !state.engine.is_alive() {
         state.ops.set_engine_unavailable(true);
     }
@@ -572,7 +575,7 @@ async fn sleep_status_handler(State(state): State<ServeState>) -> Response {
     (StatusCode::OK, Json(json!({ "sleeping": sleeping }))).into_response()
 }
 
-async fn models_handler(State(state): State<ServeState>) -> Json<ModelListResponse> {
+pub(crate) async fn models_handler(State(state): State<ServeState>) -> Json<ModelListResponse> {
     let max_model_len = state.engine.plan().max_context;
     let adapters = state.engine.list_lora_adapters();
     let input_modalities = if state.engine.has_vision_tower() {
@@ -620,13 +623,18 @@ async fn metrics_handler(State(state): State<ServeState>) -> Response {
         kernel: &plan.kernels.moe,
         active: plan.accel.moe.active,
     };
-    let body = metrics::render_prometheus_with_accel(
+    let mut body = metrics::render_prometheus_with_accel(
         &st,
         Some(&state.metrics),
         Some(spec),
         Some(moe),
         &state.served_name,
     );
+    body.push_str(&telemetry::llamacpp_metrics(
+        &st,
+        &state.metrics,
+        &state.served_name,
+    ));
     let mut resp = (StatusCode::OK, body).into_response();
     resp.headers_mut().insert(
         header::CONTENT_TYPE,

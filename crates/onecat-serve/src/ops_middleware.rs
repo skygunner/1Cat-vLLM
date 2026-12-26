@@ -371,7 +371,10 @@ async fn wait_for_os_signal() {
 }
 
 fn is_ops_exempt_path(path: &str) -> bool {
-    matches!(path, "/health" | "/ready" | "/metrics" | "/v1/radix_digest")
+    matches!(
+        path,
+        "/health" | "/v1/health" | "/api/health" | "/ready" | "/metrics" | "/v1/radix_digest"
+    )
 }
 
 fn is_sleep_control_path(path: &str) -> bool {
@@ -616,7 +619,7 @@ async fn ops_guard_middleware(
             | "/v1/internal/pd/send"
             | "/v1/internal/pd/release"
             | "/v1/internal/pd/status"
-    );
+    ) || crate::telemetry::is_probe_path(&path);
     let inflight_guard = if exempt {
         None
     } else if ops.is_draining() {

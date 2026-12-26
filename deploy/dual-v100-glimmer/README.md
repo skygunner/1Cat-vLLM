@@ -28,9 +28,20 @@ Only the dual-V100 setup was measured here. Other GPUs require their own
 correctness, memory and performance checks. The P9 report documents
 follow-up comparisons. Its experimental kernels are excluded.
 
+## Branches and releases
+
+Keep `main` aligned with upstream by fast-forwarding only. Develop fixes
+on `dev` and merge upstream changes there. Use `feature/*` for larger
+experiments. Local `dev` tracks the fork's `dev`. Keep host paths and
+credentials in the ignored `config.env` so both use the same commits.
+
+Promote a tested revision to `prod` and tag that revision for release.
+The old `dual-v100-glimmer` branch remains a historical reference.
+See the [endpoint reference](../../docs/design/telemetry-endpoints.md)
+for discovery, telemetry and read-only checks.
+
 ## Phase 3 runtime with the Phase 2 default profile
 
-Use `dual-v100-glimmer` as the single development and deployment baseline.
 The deployed P10 runtime at `22eef0df7d` retains #2203 and the KV budget fixes,
 adds #2204 TP2 prefill overlap with Gate-Up and Down reuse, and includes
 the P4 through P8 long INT8 Split-KV path. P10 retains a spare SWA snapshot
