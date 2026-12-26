@@ -122,9 +122,20 @@ Key findings encoded in these profiles (do not "fix" without reading REPORT.md):
 
 Stop the managed background service with `bash deploy/dual-v100-glimmer/stop-server.sh`.
 
-Defaults: bind `127.0.0.1:18000`, served name `muse-glimmer-1.5-30b`,
-OpenAI-compatible `/v1/chat/completions`, `/v1/completions`, `/health`,
-`/ready`, `/v1/models`, `/v1/1cat/status`.
+All profiles read `SERVE_HOST`, `SERVE_PORT` and `ONECAT_API_KEY` from
+the Git-ignored `config.env` next to the launcher. Keep it mode 0600.
+The template defaults to loopback on port 18000. To accept IPv4 network
+clients set `SERVE_HOST=0.0.0.0` and supply a private `ONECAT_API_KEY`.
+Restart after edits. Stop the old service before changing its address.
+The launcher refuses a network bind without a key or a binary that
+cannot read it from the environment.
+
+Use the server's LAN address remotely and `127.0.0.1` locally. Clients
+send `Authorization: Bearer <key>` or `x-api-key: <key>` for
+`/v1/models`, `/v1/chat/completions` and `/v1/completions`. The model
+alias defaults to `muse-glimmer-1.5-30b`. The service uses plain HTTP.
+Restrict access to trusted hosts. Health, readiness and metrics endpoints
+remain public.
 
 First start auto-packs safetensors into `ONECAT_CACHE_DIR`
 (baseline pack ≈53s; DFlash-2 pack ≈77s; both cached afterwards, load ≈3s).
@@ -132,9 +143,10 @@ Do not commit packs, logs, or `config.env`.
 
 ## Safety gates in start-server.sh
 
-Fails fast unless: both V100s present (16GB, power limit 250W — no unlock),
-NVLink NV# between GPU0/GPU1, no other GPU compute processes, free VRAM and
-port available, model/config files present, planner preflight parses.
+Both 16 GB V100s must report a power limit of at least 150 W each.
+The launcher reads the limits without changing them. Published benchmarks
+used 250 W. It also checks NVLink, idle GPUs, free VRAM, port availability,
+model files and planner preflight.
 It never silently clamps context: if the strict in-server plan rejects the
 profile, the server exits with the planner error.
 

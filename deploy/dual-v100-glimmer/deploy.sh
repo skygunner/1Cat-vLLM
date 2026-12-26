@@ -13,6 +13,7 @@ case ${1-start} in
 esac
 load_profile "$target"
 check_binaries
+check_serve_config
 if [[ ${1-start} != start && -f $PIDFILE ]]; then
   bash "$HERE/stop-server.sh"
 fi

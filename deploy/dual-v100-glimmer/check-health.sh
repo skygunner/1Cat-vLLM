@@ -3,10 +3,10 @@ set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${HERE}/lib/common.sh"
-base="http://${SERVE_HOST}:${SERVE_PORT}"
+base="http://${CLIENT_HOST}:${SERVE_PORT}"
 for path in /health /ready /v1/models; do
   printf '== GET %s%s\n' "${base}" "${path}"
-  curl -fsS --max-time 10 "${base}${path}" | head -c 2000
+  api_curl -fsS --max-time 10 "${base}${path}" | head -c 2000
   printf '\n'
 done
 printf '== nvidia-smi\n'

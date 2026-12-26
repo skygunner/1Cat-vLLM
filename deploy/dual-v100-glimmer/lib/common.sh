@@ -13,6 +13,9 @@ fi
 : "${LOG_DIR:=$HOME/models/.1cat-bench/logs}"
 : "${CUDA_HOME:=/opt/cuda-12.8}"
 : "${SERVE_HOST:=127.0.0.1}"
+: "${ONECAT_API_KEY:=}"
+CLIENT_HOST=$SERVE_HOST
+if [[ $CLIENT_HOST == 0.0.0.0 ]]; then CLIENT_HOST=127.0.0.1; fi
 : "${SERVE_PORT:=18000}"
 : "${SERVED_NAME:=muse-glimmer-1.5-30b}"
 if [[ -z "${ONECAT_REPO_ROOT:-}" ]]; then
@@ -54,6 +57,25 @@ check_binaries() {
   fi
 }
 
+check_serve_config() {
+  if [[ -z $ONECAT_API_KEY ]]; then
+    [[ $SERVE_HOST == 127.0.0.1 || $SERVE_HOST == localhost || $SERVE_HOST == ::1 ]] ||
+      die 'set ONECAT_API_KEY in config.env before listening on the network'
+    return
+  fi
+  [[ $ONECAT_API_KEY != *[[:space:]]* ]] || die 'ONECAT_API_KEY must not contain whitespace'
+  [[ $("$ONECAT_BIN" serve --help) == *ONECAT_API_KEY* ]] ||
+    die 'rebuild onecat with ONECAT_API_KEY support before starting'
+}
+
+api_curl() {
+  if [[ -n $ONECAT_API_KEY ]]; then
+    curl --noproxy '*' -H @<(printf 'Authorization: Bearer %s\n' "$ONECAT_API_KEY") "$@"
+  else
+    curl --noproxy '*' "$@"
+  fi
+}
+
 check_gpus() {
   command -v nvidia-smi >/dev/null || die "nvidia-smi not found"
   local rows
@@ -64,8 +86,8 @@ check_gpus() {
     if [[ "${name}" == *"V100"* ]]; then
       v100=$((v100+1))
       [[ "${mem}" -ge 15000 && "${mem}" -le 17000 ]] || die "GPU ${idx} unexpected memory ${mem} MiB (want 16GB V100)"
-      # Power limit must stay 250W (no VBIOS/power unlock for scores).
-      awk -v p="${pwr}" 'BEGIN{exit !(p>245 && p<255)}' || die "GPU ${idx} power limit ${pwr}W != 250W"
+      awk -v p="$pwr" 'BEGIN {exit !(p ~ /^[0-9]+([.][0-9]+)?$/ && p+0 >= 150)}' ||
+        die "GPU $idx power limit ${pwr}W (need at least 150W)"
     fi
   done <<< "${rows}"
   [[ "${v100}" -eq 2 ]] || die "expected exactly 2x V100, found ${v100}"
@@ -81,15 +103,15 @@ check_gpus() {
 }
 
 check_port_free() {
-  if (echo >"/dev/tcp/${SERVE_HOST}/${SERVE_PORT}") >/dev/null 2>&1; then
+  if (echo >"/dev/tcp/${CLIENT_HOST}/${SERVE_PORT}") >/dev/null 2>&1; then
     die "port ${SERVE_HOST}:${SERVE_PORT} already in use"
   fi
 }
 
 wait_health() {
-  local base="http://${SERVE_HOST}:${SERVE_PORT}" i
+  local base="http://${CLIENT_HOST}:${SERVE_PORT}" i
   for i in $(seq 1 180); do
-    if curl -fsS --max-time 2 "${base}/ready" >/dev/null 2>&1; then
+    if curl --noproxy '*' -fsS --max-time 2 "${base}/ready" >/dev/null 2>&1; then
       return 0
     fi
     sleep 2
