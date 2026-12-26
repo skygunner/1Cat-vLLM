@@ -54,6 +54,7 @@ pub struct ServeOpsConfig {
     pub otel_endpoint: Option<String>,
     /// Optional ceiling when a client omits `max_tokens`. `None` uses full remaining context (`max_context - prompt_len`).
     pub default_max_tokens: Option<usize>,
+    pub default_thinking_budget: Option<usize>,
     /// When `true`, force greedy sampling (`temperature=0.0`) when clients omit sampling params instead of reading `generation_config.json`.
     pub default_greedy: bool,
     /// When `true`, streaming responses always terminate with a usage chunk even if the client
@@ -71,6 +72,21 @@ pub struct ServeOpsConfig {
     pub pd_min_prompt_tokens: usize,
 }
 
+impl ServeOpsConfig {
+    pub(crate) fn thinking_budget(
+        &self,
+        requested: Option<usize>,
+        enabled: Option<bool>,
+    ) -> Option<usize> {
+        if enabled == Some(false) {
+            return None;
+        }
+        requested
+            .or(self.default_thinking_budget)
+            .filter(|&n| n > 0)
+    }
+}
+
 impl Default for ServeOpsConfig {
     fn default() -> Self {
         Self {
@@ -81,6 +97,7 @@ impl Default for ServeOpsConfig {
             drain_timeout_secs: DEFAULT_DRAIN_TIMEOUT_SECS,
             otel_endpoint: None,
             default_max_tokens: None,
+            default_thinking_budget: None,
             default_greedy: false,
             force_include_usage: false,
             default_chat_template_kwargs: None,

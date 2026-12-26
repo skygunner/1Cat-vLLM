@@ -277,6 +277,7 @@ pub(crate) struct ChatPromptInput {
 }
 
 pub(crate) struct PreparedChatPrompt {
+    pub enable_thinking: Option<bool>,
     pub tmpl_msgs: Vec<TemplateMessage>,
     pub rendered: RenderedPrompt,
     pub constraint: Option<StructuredConstraint>,
@@ -367,6 +368,7 @@ pub(crate) fn prepare_chat_prompt(
     )?;
 
     Ok(PreparedChatPrompt {
+        enable_thinking,
         tmpl_msgs,
         rendered,
         constraint,

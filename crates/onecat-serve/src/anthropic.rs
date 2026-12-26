@@ -104,6 +104,7 @@ pub(crate) struct AnthropicPromptInput {
 }
 
 pub(crate) struct PreparedAnthropicPrompt {
+    pub enable_thinking: Option<bool>,
     pub tmpl_msgs: Vec<TemplateMessage>,
     pub rendered: RenderedPrompt,
     pub constraint: Option<StructuredConstraint>,
@@ -203,6 +204,7 @@ pub(crate) fn prepare_anthropic_prompt(
     )?;
 
     Ok(PreparedAnthropicPrompt {
+        enable_thinking,
         tmpl_msgs,
         rendered,
         constraint,
@@ -288,6 +290,7 @@ pub async fn anthropic_messages_handler(
         }
     };
     let PreparedAnthropicPrompt {
+        enable_thinking,
         tmpl_msgs,
         rendered,
         constraint,
@@ -415,7 +418,10 @@ pub async fn anthropic_messages_handler(
     };
     let token_mask: Option<Arc<dyn TokenMaskProvider>> = wrap_thinking_budget(
         base_mask,
-        thinking_budget,
+        state
+            .ops
+            .config
+            .thinking_budget(thinking_budget, enable_thinking),
         state.close_think_token,
         state.open_think_token,
         implicit_thinking,

@@ -14,6 +14,10 @@ fi
 : "${CUDA_HOME:=/opt/cuda-12.8}"
 : "${SERVE_HOST:=127.0.0.1}"
 : "${ONECAT_API_KEY:=}"
+: "${DEFAULT_MAX_TOKENS:=32768}"
+: "${DEFAULT_ENABLE_THINKING:=true}"
+: "${DEFAULT_REASONING_EFFORT:=high}"
+: "${DEFAULT_THINKING_BUDGET:=8192}"
 CLIENT_HOST=$SERVE_HOST
 if [[ $CLIENT_HOST == 0.0.0.0 ]]; then CLIENT_HOST=127.0.0.1; fi
 : "${SERVE_PORT:=18000}"
@@ -58,6 +62,10 @@ check_binaries() {
 }
 
 check_serve_config() {
+  [[ $DEFAULT_MAX_TOKENS =~ ^[1-9][0-9]*$ ]] || die "invalid DEFAULT_MAX_TOKENS"
+  [[ $DEFAULT_THINKING_BUDGET =~ ^(0|[1-9][0-9]*)$ ]] || die "invalid DEFAULT_THINKING_BUDGET"
+  [[ $DEFAULT_ENABLE_THINKING =~ ^(true|false)$ ]] || die "invalid DEFAULT_ENABLE_THINKING"
+  [[ $DEFAULT_REASONING_EFFORT =~ ^(low|medium|high|xhigh)$ ]] || die "invalid DEFAULT_REASONING_EFFORT"
   if [[ -z $ONECAT_API_KEY ]]; then
     [[ $SERVE_HOST == 127.0.0.1 || $SERVE_HOST == localhost || $SERVE_HOST == ::1 ]] ||
       die 'set ONECAT_API_KEY in config.env before listening on the network'

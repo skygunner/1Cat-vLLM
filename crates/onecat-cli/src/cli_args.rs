@@ -536,6 +536,9 @@ pub(crate) enum Commands {
         /// Optional cap when clients omit max_tokens (default: full remaining context).
         #[arg(long)]
         default_max_tokens: Option<usize>,
+        /// Default reasoning token budget when omitted by the client (zero disables the default).
+        #[arg(long)]
+        default_thinking_budget: Option<usize>,
         /// Comma-separated directory allowlist for `file://` multimodal media reads (disabled if empty).
         #[arg(long, value_delimiter = ',')]
         allowed_local_media_path: Vec<PathBuf>,

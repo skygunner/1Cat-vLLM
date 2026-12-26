@@ -6,8 +6,10 @@ The P10 engine is based on `22eef0df7d` on
 `dual-v100-glimmer`. It adds the edited-suffix SWA fix to `19d70000fd`
 and uses the same CUDA library. The operator approved promotion after
 the P10 experiments below. See P11-0 for restoration and verification.
-The installed CLI now reads ONECAT_API_KEY at startup. Its SHA-256 is
-`1a7a69bc54acd4d541c84d46518e55233ecef643156334705f600478710e5e5c`.
+The installed CLI reads ONECAT_API_KEY and accepts --default-thinking-budget.
+Its SHA-256 is
+`f6aa4450380fbd7cda335b049dcc99a6e0cc644747c3e38fddecd8d8fcdeb145`.
+Use the shared generation defaults documented in [README.md](README.md#generation-defaults).
 The P11-0 archive predates this CLI change. Its executables require a
 loopback-only profile with no configured key or a rebuild before use
 with the authenticated launcher.

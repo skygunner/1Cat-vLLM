@@ -439,3 +439,15 @@ fn mistral5_family_fallback_defaults_and_greedy_override() {
     assert_eq!(greedy.top_p, 1.0);
     assert_eq!(greedy.min_p, 0.0);
 }
+
+#[test]
+fn server_thinking_budget_respects_explicit_limits_and_opt_out() {
+    let mut cfg = crate::ServeOpsConfig::default();
+    assert_eq!(cfg.thinking_budget(None, None), None);
+    cfg.default_thinking_budget = Some(8192);
+    assert_eq!(cfg.thinking_budget(None, Some(true)), Some(8192));
+    assert_eq!(cfg.thinking_budget(Some(128), None), Some(128));
+    assert_eq!(cfg.thinking_budget(Some(16384), Some(true)), Some(16384));
+    assert_eq!(cfg.thinking_budget(None, Some(false)), None);
+    assert_eq!(cfg.thinking_budget(Some(0), None), None);
+}

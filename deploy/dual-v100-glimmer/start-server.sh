@@ -22,7 +22,10 @@ check_port_free
 mkdir -p "${LOG_DIR}"
 
 ARGS=(serve --model "${MODEL_DIR}" --host "${SERVE_HOST}" --port "${SERVE_PORT}"
-      --served-name "${SERVED_NAME}" "${PROFILE_ARGS[@]}")
+      --served-name "${SERVED_NAME}" "${PROFILE_ARGS[@]}"
+      --default-max-tokens "$DEFAULT_MAX_TOKENS"
+      --default-thinking-budget "$DEFAULT_THINKING_BUDGET"
+      --default-chat-template-kwargs "{\"enable_thinking\":$DEFAULT_ENABLE_THINKING,\"reasoning_effort\":\"$DEFAULT_REASONING_EFFORT\"}")
 if [[ "${PROFILE_USE_DFLASH2}" == "1" ]]; then
   ARGS+=(--dflash2-dir "${DFLASH2_DIR}")
 fi

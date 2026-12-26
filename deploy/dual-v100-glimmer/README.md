@@ -120,6 +120,32 @@ Key findings encoded in these profiles (do not "fix" without reading REPORT.md):
   diverges from the bench/serve-internal plan; `start-server.sh` runs it with
   `--no-strict` as preflight info only — the server's own strict plan gates.
 
+## Generation defaults
+
+All eight profiles use the following settings in the ignored `config.env`.
+Restart the service after changing them.
+
+```bash
+DEFAULT_MAX_TOKENS=32768
+DEFAULT_ENABLE_THINKING=true
+DEFAULT_REASONING_EFFORT=high
+DEFAULT_THINKING_BUDGET=8192
+```
+
+The output allowance covers reasoning and the final answer together.
+The server clamps it to the remaining context. At 262144 input tokens
+the default profile has only 4096 positions left. On Chat Completions,
+`max_completion_tokens` or `max_tokens` overrides the output default.
+Use `reasoning_effort` to change the template strength and
+`thinking_token_budget` to override the reasoning budget. A server
+budget of zero removes the default budget. Glimmer maps disabled thinking
+to low effort, so some reasoning may still appear.
+
+The budget controls generation steps in the reasoning phase. Nonstreaming
+usage re-tokenizes the parsed reasoning text. On the tested Glimmer
+prompt, budgets 8, 16 and 32 yielded reported counts 12, 20 and 36.
+Do not assume a fixed offset or an exact usage ceiling.
+
 ## Endpoint and shutdown
 
 Stop the managed background service with `bash deploy/dual-v100-glimmer/stop-server.sh`.

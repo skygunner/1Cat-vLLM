@@ -537,7 +537,10 @@ pub async fn responses_handler(
     };
     let token_mask = wrap_thinking_budget(
         base_mask,
-        thinking_budget,
+        state
+            .ops
+            .config
+            .thinking_budget(thinking_budget, enable_thinking),
         state.close_think_token,
         state.open_think_token,
         implicit_thinking,
