@@ -2,7 +2,7 @@
 // Copyright (c) 2025-2026 1CatAI and contributors
 //! Muse Glimmer's long prompt passes in two parts of their rows (`blocks::parts`).
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use onecat_ops::comm as ops_comm;
 use onecat_ops::comm::RowExchange;
 use onecat_ops::mem as ops_mem;
@@ -240,6 +240,7 @@ pub(super) struct TwoParts<'a> {
     pub(super) swa_kv: Option<&'a PagedKvArena>,
     pub(super) df_shared: Option<&'a DFlash2Shared>,
     pub(super) df_aux_taps: Option<&'a [DeviceBuffer]>,
+    pub(super) df_aux_cat: Option<&'a DeviceBuffer>,
     pub(super) staged: &'a PassParts,
     pub(super) ptrs: &'a StepPtrs,
     pub(super) max_blocks_per_seq: i32,
@@ -354,12 +355,18 @@ impl TwoParts<'_> {
     }
 }
 
-/// Workspace offsets of unpacked matrices shared by both parts.
+/// Only the activation buffer is overwritten by the second gate/up projection.
+#[derive(Debug, PartialEq)]
+enum Last {
+    Workspace(usize),
+    AuxCat,
+    GateUp,
+}
+
 #[derive(Debug, PartialEq)]
 struct Kept {
     first: usize,
-    /// None means Down is unpacked into d_gate_up on each part.
-    last: Option<usize>,
+    last: Last,
 }
 
 impl Kept {
@@ -368,21 +375,32 @@ impl Kept {
         let first = last.checked_sub(a)? / 256 * 256;
         Some(Self {
             first,
-            last: Some(last),
+            last: Last::Workspace(last),
         })
     }
 
-    fn plan(a: usize, b: usize, workspace: usize, gate_up: Option<usize>) -> Option<Self> {
+    fn plan(
+        a: usize,
+        b: usize,
+        workspace: usize,
+        gate_up: Option<usize>,
+        aux_cat: Option<usize>,
+    ) -> Option<Self> {
         Self::both(a, b, workspace).or_else(|| {
-            (a <= workspace && b <= gate_up?).then_some(Self {
-                first: 0,
-                last: None,
-            })
+            let capacity = gate_up.filter(|_| a <= workspace)?;
+            let last = if aux_cat.is_some_and(|bytes| b <= bytes) {
+                Last::AuxCat
+            } else if b <= capacity {
+                Last::GateUp
+            } else {
+                return None;
+            };
+            Some(Self { first: 0, last })
         })
     }
 
     fn reuse_last(&self, part: usize) -> bool {
-        part > 0 && self.last.is_some()
+        part > 0 && self.last != Last::GateUp
     }
 }
 
@@ -426,6 +444,7 @@ impl InTwoParts for Pass<'_> {
                 b,
                 sc.d_workspace.len(),
                 (!attention).then_some(sc.d_gate_up.len()),
+                call.df_aux_cat.map(DeviceBuffer::len),
             )
         } else {
             None
@@ -488,11 +507,15 @@ impl InTwoParts for Pass<'_> {
             DevicePtr::from_buf(&sc.d_mlp_mid)
         };
         if let Some(kept) = &kept {
-            // SiLU finishes reading gate/up on this stream before Down unpacks. The next
-            // part overwrites it with activations again. Row exchanges touch neither buffer.
             let dest = match kept.last {
-                Some(at) => DeviceMutPtr::from_buf_offset(&sc.d_workspace, at),
-                None => DeviceMutPtr::from_buf(&sc.d_gate_up),
+                Last::Workspace(at) => DeviceMutPtr::from_buf_offset(&sc.d_workspace, at),
+                // This lane concatenates taps only after the backbone on the same stream.
+                // Row exchanges write the individual taps, never their concatenation.
+                Last::AuxCat => DeviceMutPtr::from_buf(
+                    call.df_aux_cat.context("missing DFlash2 concat scratch")?,
+                ),
+                // SiLU has consumed gate/up, but the next part overwrites it again.
+                Last::GateUp => DeviceMutPtr::from_buf(&sc.d_gate_up),
             };
             return last.forward_keep(
                 call.sess,
@@ -592,25 +615,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_workspace_weights_survive_the_second_gate_up_projection() {
-        let both = Kept::plan(512, 256, 768, Some(256)).expect("both fit");
-        assert_eq!(both.last, Some(512));
+    fn keep_down_prefers_workspace_then_concat_then_activations() {
+        let both = Kept::plan(512, 256, 768, Some(256), Some(256)).expect("both fit");
+        assert_eq!(both.last, Last::Workspace(512));
         assert!(!both.reuse_last(0));
         assert!(both.reuse_last(1));
 
-        let mlp = Kept::plan(512, 256, 512, Some(256)).expect("exact fit");
-        assert_eq!(
-            mlp,
-            Kept {
-                first: 0,
-                last: None
-            }
-        );
-        assert!(!mlp.reuse_last(0));
-        assert!(!mlp.reuse_last(1));
-        assert_eq!(Kept::plan(512, 256, 511, Some(256)), None);
-        assert_eq!(Kept::plan(512, 256, 512, Some(255)), None);
-        assert_eq!(Kept::plan(512, 256, 512, None), None);
+        let aux = Kept::plan(512, 256, 512, Some(255), Some(256)).expect("exact fit");
+        assert_eq!(aux.last, Last::AuxCat);
+        assert!(!aux.reuse_last(0));
+        assert!(aux.reuse_last(1));
+
+        for cat in [None, Some(255)] {
+            let mlp = Kept::plan(512, 256, 512, Some(256), cat).expect("gate/up fits");
+            assert_eq!(mlp.last, Last::GateUp);
+            assert!(!mlp.reuse_last(0));
+            assert!(!mlp.reuse_last(1));
+        }
+        assert_eq!(Kept::plan(512, 256, 511, Some(256), Some(256)), None);
+        assert_eq!(Kept::plan(512, 256, 512, Some(255), Some(255)), None);
+        assert_eq!(Kept::plan(512, 256, 512, None, Some(256)), None);
     }
 
     fn part(first_row: usize, num_tokens: i32, first_seq: usize, num_seqs: i32) -> Part {

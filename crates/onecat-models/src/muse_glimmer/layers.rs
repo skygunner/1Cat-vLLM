@@ -55,6 +55,7 @@ pub(super) fn forward_backbone(
     stream: OnecatStream,
     vision: Option<&mut super::vision::MuseGlimmerVisionState>,
     in_parts: bool,
+    df_aux_cat: Option<&DeviceBuffer>,
 ) -> Result<bool> {
     if num_tokens <= 0 || num_seqs <= 0 {
         return Ok(true);
@@ -142,6 +143,7 @@ pub(super) fn forward_backbone(
             swa_kv,
             df_shared,
             df_aux_taps,
+            df_aux_cat,
             staged,
             ptrs,
             max_blocks_per_seq,

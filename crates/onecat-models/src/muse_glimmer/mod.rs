@@ -643,6 +643,7 @@ impl MuseGlimmerRank {
             stream,
             self.vision.as_mut(),
             true,
+            self.dflash2.as_ref().map(|df| &df.d_aux_cat),
         )?;
         if !completed {
             return Ok(ForwardOutcome::Aborted);

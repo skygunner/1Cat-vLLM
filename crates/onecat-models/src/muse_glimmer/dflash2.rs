@@ -196,6 +196,7 @@ impl MuseGlimmerRank {
             stream,
             None,
             false,
+            None,
         )?;
         if self.lm_head.can_capture_argmax(comm) {
             self.run_verify_greedy_argmax(
@@ -313,6 +314,7 @@ impl MuseGlimmerRank {
                 stream,
                 None,
                 false,
+                None,
             )?;
         }
 
