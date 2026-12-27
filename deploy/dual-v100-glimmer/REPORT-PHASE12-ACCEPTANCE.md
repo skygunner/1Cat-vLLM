@@ -45,11 +45,11 @@ arms but first disagreed at generated token 74. Pair 6 is beyond the bounded att
 change. Even excluding it leaves 0/5 probability matches. These are strict
 numerical checks. They do not score task correctness.
 
-All six pairs cross the 512-row projection dispatch boundary. The cold
-reference computes more than 512 rows, the cached suffix at most 255.
-The original 278/70 pair kept both arms below that boundary. Further
-comparisons must separate the projection dispatch from attention and
-the effect of restoring pages.
+All six reference requests compute more than 512 new prompt rows. The
+cached suffix has at most 255. The original 278/70 pair kept both arms
+below that boundary. The 512-row projection dispatch uses the number
+of rows **per pass**. The two-part prefill path can put one request on
+both sides of the boundary, as the control below demonstrates.
 
 ### Keep both passes at or below 512 rows
 
@@ -108,7 +108,8 @@ matched. All **8126976 bytes** of the two 592-row snapshots agreed.
 
 On uninstrumented replay, the six reference B outputs retained the group
 IDs. Pair 3 had different probabilities between libraries, starting at
-the first token. The cause of this cross-library difference remains open.
+the first token. The [two-part control](#how-two-part-prefill-changes-the-arithmetic)
+below isolates the interaction.
 Across histories within the new variant, the two arms matched IDs on
 6/6 and probabilities on **5/6**. Pair 6 still differed at the first
 probability entry. Its 2191 positions exceed the 2048 attention guard.
@@ -120,6 +121,95 @@ The local comparison commands use `build/p12diag/p0` as working directory.
 node round/tools/cmp_kv.js map528
 node round/tools/cmp_kv.js round
 ```
+
+### How two-part prefill changes the arithmetic
+
+Use the reference history of pair 3. In a second history insert a shorter
+A with 576 tokens after the same two warmups. Both B requests have 1231
+tokens, hit 48 and compute 1183. A hits 48 and computes 528. A and B
+share 493 tokens, short of A's last restorable checkpoint at 560.
+The original deep-hit assertion fails by design in this control. Keep
+this sample separate from the six deep-hit pairs.
+
+For the TP2 dimensions in this build, the cost model in
+`blocks/parts.rs` selects a cut at 512 for 1183 rows. This gives a fused
+512-row pass followed by an unfused 671-row pass. A runs as one unfused
+pass. Setting the existing `ONECAT_PARTS_MIN=0` disables this staging.
+Reuse the original group pair and run six fresh servers for the other
+three configurations. All eight loads verified the library. The six new
+loads also recorded the environment. All eight B responses had the same
+128 generated IDs.
+
+| SwiGLU | Two-part path | First probability difference across histories | B prompt time without / with A, ms |
+|---|---|---|---:|
+| Group | Default | Token 2 | 538.24 / 540.43 |
+| Group | Disabled | None | 493.50 / 492.32 |
+| Round | Default | None | 541.51 / 542.55 |
+| Round | Disabled | None | 492.74 / 495.56 |
+
+The three matching configurations also agreed with each other on every
+probability. Changing the library only changed the first B probability
+when staging was enabled. Disabling staging only changed that probability
+with the original fused rounding. All warmup and A controls matched.
+This explains the pair 3 reference change. The first token compares
+arithmetic paths, while the second compares histories within one path.
+The timings are single observations on diagnostic libraries. These
+results do not justify disabling overlap for long prefill. See
+`build/p12diag/splitcheck.analysis.txt` and `p0/splitcheck/cuts.txt`.
+
+### Active windows and workspace capacity
+
+With round fixed, **span** (`754f010bdc51`) extends the causal D128 INT8
+rule to 4096 keys at GQA 16, block size 16, when the window is absent,
+covers the span or is at least 2048. It anchors the groups of 192 keys
+at logical key zero while still masking each row to its visible keys.
+The six wide pairs now matched IDs and probabilities on **6/6**.
+
+The direct operator exposed a separate limit. A full 2496-token call
+needs 2496 × 16 × 520 × 13 = 269967360 bytes of partials. The 256 MiB
+workspace fits 12 partitions. The full call falls back to one, while
+the final 64 tokens alone fit all 13. The error against FP64 stayed
+small even when the two shapes disagreed.
+
+**Tile** (`43de5ff204af`) reuses that workspace for consecutive bands
+of 128-row query tiles. It keeps the same partition borders and order.
+The 2496 case uses two bands, the 4096 case three. These counts follow
+from the launch code and workspace size. When even a single tile cannot
+fit, the kernel still falls back to one partition.
+
+Compare the tail of a full call with the same queries run separately.
+Use the same K, V, scales and positions. Count differing FP16 elements
+by raw bytes, including signed zero. The same test executable loaded
+each library separately. The 4093 case exercises a partial final band
+and an unaligned prefix of 4002.
+
+| KV length | Tail | Span global | Span SWA 2048 | Tile global | Tile SWA 2048 |
+|---:|---:|---:|---:|---:|---:|
+| 2191 | 32 | 0 | 0 | 0 | 0 |
+| 2496 | 64 | 60464 | 59273 | 0 | 0 |
+| 4093 | 91 | 90231 | 82949 | 0 | 0 |
+| 4096 | 96 | 96020 | 90292 | 0 | 0 |
+
+The negative control failed exactly six checks. Tile passed all eight.
+Across sampled full rows and every tail row the largest reported absolute
+error against FP64 was 0.000372. Against the 4 KiB fallback the largest
+difference was 0.000061. The tiny fallback does not promise equal bits.
+The strict PTX audit of tile found 2715 kernels and zero local-memory
+bytes. See `build/p12diag/p0/rawtile/logs/` for both outputs and loader
+records.
+
+As a separate application check, add 2048 to each short repetition count,
+keeping all other request fields fixed. B lengths were 2391, 2419, 2447,
+2507, 2551 and 2559. Hits after A were 2320, 2336, 2352, 2384, 2368
+and 2304. Both libraries matched on all six pairs and across libraries.
+Two-part prefill can reduce per-launch workspace requirements. The live
+check alone does not exercise or prove the benefit of banding.
+
+The first driver used a relative binary path and sent no requests.
+The rerun used the absolute path. A secondary comparison script initially
+mistook its sentinel for equal arrays (−1) for a mismatch. Correcting
+the script and rechecking the saved JSON agreed with the independent
+six-pair client. Inputs and outputs were unchanged.
 
 ### Reproduce the two six-pair checks
 
