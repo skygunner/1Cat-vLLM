@@ -1,0 +1,305 @@
+# P12 application and performance acceptance
+
+The [paired-history report](REPORT-PHASE12-VALIDATION.md) covers projections,
+normalization, D128 attention and the DFlash2 device traces. This report
+separates the API, workload and performance checks from the traced runs.
+
+The starting executable is the isolated P12 build `f03eca22aacb90ad`.
+The baseline library is `353f5e1c08f2`. The first screened alternative
+is the grouped attention library `616bf845585c`. The latter also changes
+tiled NVFP4 partitioning and push normalization. The whole-span alternative
+`03a6df024e84` lost more time on the short 2048-key operator test and did
+not improve the six-pair application result. It did not advance to the
+performance comparison. All identifiers here are SHA-256 prefixes.
+
+## A8 · Six unseen prefix lengths
+
+Compare two fresh loopback servers with the same library. One receives
+six B requests. The other receives A then the same B for each pair. A
+generates one token. B requests up to 128 tokens at temperature 0, seed 42,
+high effort, reasoning budget 64 and five top logprobs. The API can return
+only one candidate at a forced end of reasoning. In that case it must be
+`<|eom|>` at logprob zero. Compare the entire returned probability objects.
+
+In a pilot, four A prompts branched before their last restorable SWA
+checkpoint. Those misses cannot test deep reuse. Leave every B request
+byte-identical and change only A's final list length and short suffix,
+using the tokenizer before generation. For an A length divisible by 16,
+the last replay boundary is A minus 16. All 18 verification requests hit
+that boundary. The reference arm can also share a short template prefix
+with an earlier B.
+
+| Pair | A | B | Common prefix | B reference hit | B after A hit | B after A new |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 544 | 599 | 536 | 0 | 528 | 71 |
+| 2 | 848 | 915 | 842 | 0 | 832 | 83 |
+| 3 | 1152 | 1231 | 1146 | 48 | 1136 | 95 |
+| 4 | 1456 | 1563 | 1446 | 48 | 1440 | 123 |
+| 5 | 1744 | 1911 | 1736 | 48 | 1728 | 183 |
+| 6 | 1952 | 2191 | 1946 | 48 | 1936 | 255 |
+
+All three libraries matched emitted IDs on 5/6 pairs and full returned
+probabilities on **0/6**. Pair 4 ended at 75 tokens versus a 128-token
+length limit on the baseline and whole-span runs. Group hit 128 on both
+arms but first disagreed at generated token 74. Pair 6 is beyond the bounded attention
+change. Even excluding it leaves 0/5 probability matches. These are strict
+numerical checks. They do not score task correctness.
+
+All six pairs cross the 512-row projection dispatch boundary. The cold
+reference computes more than 512 rows, the cached suffix at most 255.
+The original 278/70 pair kept both arms below that boundary. Further
+comparisons must separate the projection dispatch from attention and
+the effect of restoring pages.
+
+### Keep both passes at or below 512 rows
+
+Reduce only the repeated word counts in the six pairs to 44, 56, 68, 96,
+92 and 20. Freeze the new prompts before generation. Use the same suffix
+lengths, model settings, order and two fresh servers per library. The
+reference hits were again 0, 0, 48, 48, 48 and 48. Each verification run
+hit the expected checkpoint.
+
+| Pair | A | B | B after A hit / new | Baseline emitted lengths | Group emitted lengths |
+|---|---:|---:|---:|---:|---:|
+| 1 | 288 | 343 | 272 / 71 | 128 / 128 | 128 / 128 |
+| 2 | 304 | 371 | 288 / 83 | 128 / 128 | 128 / 128 |
+| 3 | 320 | 399 | 304 / 95 | 128 / 128 | 128 / 128 |
+| 4 | 352 | 459 | 336 / 123 | 128 / 128 | 128 / 128 |
+| 5 | 336 | 503 | 320 / 183 | 128 / 80 | 80 / 80 |
+| 6 | 272 | 511 | 256 / 255 | 128 / 128 | 128 / 128 |
+
+The baseline matched all returned probabilities on **0/6**. Group
+matched **6/6**, including IDs and finish reasons. Shortening the prefix
+also changes positions and attention lengths. This is evidence for a
+limited range of shapes, not proof of a specific kernel cause.
+
+## C · Fixed K and dynamic performance
+
+Both tracks ran baseline then group, followed by group then baseline.
+Each order used a fresh process per library. The tables show two-run
+means. They do not estimate long-run variance. Each run checked the mapped
+library. No tensor probes, forced attention splits or diagnostic model
+executables were used. The built-in benchmark enables its own event timing.
+
+### Track A
+
+From the repository root, set the two weight directories, the packed
+weight cache and `LIBDIR` to the library under test.
+
+```bash
+export CUDA_VISIBLE_DEVICES=0,1 ONECAT_VISION=0 ONECAT_GLIMMER_PREFIX_SLOTS=8
+export ONECAT_SM70_LIB_DIR="$LIBDIR"
+export LD_LIBRARY_PATH="$LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+build/p12diag/target/release/onecat bench \
+  --model "$MODEL_DIR" --dflash2-dir "$DFLASH2_DIR" \
+  --tp 2 --mtp-steps 7 --max-context 65536 --max-concurrency 1 \
+  --prefill-chunk 4096 --gpu-memory-util 0.96 --kv-codec int8 --no-cudagraph \
+  --no-spec-dynamic --spec-gpu-timing --concurrency 1 --seed 42 \
+  --prefill-lens 70,128,278,512,1024,2048,8192 --decode-steps 128 --prefix-mode cold
+```
+
+| Prompt | TTFT ms, base / group | Prefill tok/s, base / group | Change | ms/round, base / group |
+|---:|---:|---:|---:|---:|
+| 70 | 44.70 / 60.73 | 1566 / 1153 | −26.4% | 16.30 / 16.17 |
+| 128 | 70.55 / 72.54 | 1814 / 1765 | −2.7% | 16.38 / 16.33 |
+| 278 | 177.32 / 177.76 | 1568 / 1564 | −0.2% | 16.95 / 16.98 |
+| 512 | 264.63 / 264.87 | 1935 / 1933 | −0.1% | 16.67 / 16.64 |
+| 1024 | 407.65 / 414.81 | 2512 / 2469 | −1.7% | 17.55 / 17.58 |
+| 2048 | 733.60 / 754.77 | 2792 / 2713 | −2.8% | 17.76 / 17.84 |
+| 8192 | 2818.11 / 2842.76 | 2907 / 2882 | −0.9% | 17.98 / 18.04 |
+
+The 70-row TTFT regression repeated in both orders. Baseline took 44.23
+and 45.18 ms, group 60.38 and 61.08 ms. Average acceptance length was
+5.29 in all four measurements. Fixed-width round times stayed within
+1% in this sweep. This isolates the largest cost to prefill.
+
+### Which change costs time?
+
+Repeat Track A with `--prefill-lens 70,128,278 --decode-steps 16`.
+Relink one translation unit at a time over the same baseline. Run the five
+libraries in the order below and then in reverse, verifying the mapped
+library each time. The ten short runs took 45.84 seconds altogether.
+
+| Only change from baseline | TTFT at 70, ms | At 128, ms | At 278, ms |
+|---|---:|---:|---:|
+| None | 45.47 | 71.51 | 177.63 |
+| Tiled NVFP4, one K partition | 60.65 | 72.57 | 177.79 |
+| Push RMSNorm | 45.60 | 71.19 | 177.38 |
+| D128 grouped attention | 45.20 | 70.23 | 177.29 |
+| All three | 61.19 | 71.93 | 177.15 |
+
+At 70 tokens, changing just the dense kernel added 15.18 ms compared
+with 15.72 ms for all three. The individual runs for the dense change
+took 60.55 and 60.75 ms. The baseline took 45.32 and 45.62 ms. Changing
+only attention did not reproduce the slowdown. These measurements
+identify the costly policy, without assigning the whole cost to a single
+projection. The shorter decode length makes round-time comparisons with
+the previous sweep inappropriate. The local object lists, commands,
+hashes and timing records are in `build/p12diag/p0/onefactor/`.
+
+### Track B
+
+Dynamic DFlash2, the same 64K engine profile and one client. Time to first
+token measures wall time to the first nonempty SSE reasoning or content
+delta. All first deltas here were reasoning. Prefill divides actual new
+tokens by engine prefill time. Decode is client-observed throughput after
+the first delta. The two Rust prompts use the files and instructions in
+[coding-phase2.sh](coding-phase2.sh) at the frozen source revision.
+
+| Workload | Hit / new | TTFT ms, base / group | Prefill tok/s, base / group | Decode tok/s, base / group |
+|---|---:|---:|---:|---:|
+| First synthetic | 0 / 1938 | 738.9 / 755.5 | 2713 / 2652 | 255.9 / 265.5 |
+| Append 1 | 1872 / 106 | 94.2 / 97.7 | 1529 / 1420 | 243.7 / 236.5 |
+| Append 2 | 1872 / 174 | 119.1 / 122.9 | 1822 / 1748 | 229.3 / 223.8 |
+| Rust state budget | 0 / 7054 | 2494.3 / 2508.8 | 2863 / 2847 | 165.7 / 177.6 |
+| Rust ring layout | 32 / 2233 | 820.8 / 830.0 | 2806 / 2774 | 209.8 / 222.9 |
+
+The intended first append actually missed completely in both orders.
+The next two hit 1872 tokens in every run. The 106-token append lost
+7.2% in prefill. All requests reached their timing caps, 128 synthetic
+or 256 Rust tokens. No visible Rust solution was returned. The Rust
+decode gains coincide with different draft acceptance and do not establish
+faster verification or better answers.
+
+Sampling every two seconds across both tracks found a minimum of 279 MiB
+free per V100, 33022332 KiB available host memory and up to 9538800 KiB
+of swap in use. Host quantities include unrelated processes. Sampling
+can miss brief peaks. Local commands, SSE responses, maps
+and TSVs are under `build/p12diag/p0/perf2/`.
+
+## C · Protocol, budget accounting and fixed tasks
+
+The Responses handler retained the token mask and discarded its shared
+reasoning counter. Chat reported the same counter. Commit `f5be0ea12b`
+keeps both and serializes the existing committed counts in
+`usage.output_tokens_details` on Responses JSON and terminal SSE events.
+The fields are `reasoning_tokens`, `reasoning_segments`, `thinking_budget`,
+`thinking_budget_hit` and `thinking_budget_enforced`. Clients should
+treat absence as unknown. Old stored responses deserialize without the
+optional field. Chat keeps `usage.completion_tokens_details`.
+
+Freeze the 14-case workload (SHA-256 prefix `55ca7f348615efb8`) and run
+each build on a fresh loopback server with the 64K profile, temperature 0,
+seed 42, high effort and dynamic K up to 7. Check arithmetic, retrieval,
+Rust debugging, Unicode, tool arguments, multi-turn answers and deliberate
+truncation. Protocol checks include SSE assembly, phase boundaries, status,
+reserved labels and leakage. Report the new usage requirement separately.
+The two expected incomplete responses do not count as correct answers.
+
+| Executable / library | Protocol | Exact answers or actions | Expected truncations | Chat counts | Responses counts |
+|---|---:|---:|---:|---:|---:|
+| Original / baseline | 14/14 | 12/12 | 2/2 | 7/7 | 0/7 |
+| `9ff69dcb63f17878` / baseline | 14/14 | 12/12 | 2/2 | 7/7 | 7/7 |
+| `9ff69dcb63f17878` / group | 14/14 | 12/12 | 2/2 | 7/7 | 7/7 |
+
+On the baseline library, after excluding the new field, all 14 normalized
+responses matched the original, including visible text, reasoning, tools,
+phases, counts and termination. Group changed reasoning in both Rust and
+both Unicode cases. Final answers and actions still passed. These small
+tests cannot establish a benchmark accuracy change.
+
+### Reasoning limit versus total output
+
+Send “Compute 37 * 43 - 19. Reply with only the final integer.” to
+`/v1/responses`, once per mode and setting, using the new executable
+and the baseline library. JSON and SSE agreed for all three settings.
+
+| Thinking limit | Max output | Reasoning used | Total generated | Budget hit | Final response |
+|---:|---:|---:|---:|---|---|
+| 8 | 96 | 8 | 20 | Yes | 1572, completed |
+| 32 | 96 | 32 | 44 | Yes | 1572, completed |
+| 128 | 16 | 13 | 16 | No | Empty, incomplete, max_output_tokens |
+
+An enforced thinking limit can leave enough room for the answer.
+The total output limit counts reasoning and control tokens too. It can
+end generation before reasoning reaches its limit. Even when the reasoning
+limit is hit, the remaining room may be insufficient. In both 8/16 cases
+in the frozen workload the status was incomplete. Checking only JSON
+syntax or only the thinking counter misses these cases.
+
+The service crate passed 439 tests. Reproduce the service checks with
+the normal SM70 build available in the environment.
+
+```bash
+cargo test --manifest-path crates/Cargo.toml --locked -p onecat-serve --lib
+cargo clippy --manifest-path crates/Cargo.toml --locked -p onecat-serve --all-targets -- -D warnings
+```
+
+Local fixtures, saved protocol checks, normalization comparisons and
+short-budget captures are in `build/p12diag/p0/{capi,usage,fc2}/`.
+
+## C · Long-context check on the selected build
+
+The group library failed the cross-boundary and short-performance gates.
+Use `9ff69dcb63f17878` with the baseline GPU library for the one long
+acceptance run. Verify the mapped library in the serving process.
+Use [phase2-prefill.sh](profiles/phase2-prefill.sh) with argument `256`
+on an isolated loopback port. This sets a **262144 total** token limit,
+TP2, eight prefix slots, dynamic K up to 7, one client, INT8 KV, a 4096
+prefill chunk, 0.96 utilization and no CUDA graph.
+
+Freeze one randomly selected six-digit value before sending any request.
+Place it once among a deterministic sequence of varied words (24-word
+vocabulary, xorshift32 seed `0x5eed2561`). Obtain the code by exact final
+text with no reasoning extraction or whitespace repair. A contains the
+first 49000 words, the value, 147428 words and a retrieval question. B
+appends another 65266 words and repeats the question. Check the templated
+inputs with the server tokenizer. The value begins at index 49153 in
+both, with a common prefix of 196605 tokens. The final request repeats B
+byte for byte. Request SHA-256 prefixes were `cd2b07929a2d8e27` for A and
+`9402b65b754db37c` for B. Use a fresh server, then A, B, B without restart.
+
+Use temperature 0, seed 42, high effort, 64 reasoning tokens, a 256-token
+total output limit, token IDs on and logprobs off. Each request returned
+HTTP 200 with stop, the exact answer and 76 generated IDs, including 64
+reasoning tokens. B and its replay matched on **all 76 IDs**.
+
+| Request | Prompt | Hit | Newly computed | Server TTFT | Prefill tok/s | Decode tok/s | Accepted / drafted |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A cold | 196608 | 0 | 196608 | 100.053 s | 1965.1 | 72.94 | 21 / 131 |
+| B append | 261888 | 196592 | 65296 | 48.002 s | 1360.3 | 73.38 | 24 / 137 |
+| B repeat | 261888 | 261872 | 16 | 28.74 ms | 601.3 | 70.22 | 20 / 118 |
+
+TTFT includes queue time. Prefill uses only newly computed tokens. Decode
+uses 75 tokens after the first. A 16-token replay is dominated by fixed
+costs. The append missed the earlier target of 1600 tok/s. This run does
+not measure cold 256K throughput, sustained decode, or the failure rate
+on unrelated prompts. It checks one near-limit chain with a full output
+reservation. No long run was spent on a rejected library.
+
+Across 147 samples about one second apart, each V100 reached 15848 MiB
+used and 297 MiB free. Peak sampled temperatures were 61 and 59 °C. The
+host had at least 31652924 KiB available and at most 8095040 KiB of swap
+in use. These are observations with other processes on the host.
+
+The local `build/p12diag/p0/limit256/` directory contains the frozen
+generator, inputs, tokenizer checks and run records. To verify the saved
+inputs and review the output without loading weights, run the following
+from that directory.
+
+```bash
+sha256sum -c checksums.sha256
+cat run/tokenize-check.json run/summary.tsv run/samples-summary.json
+```
+
+## Verification environment
+
+On the source at `f5be0ea12b`, formatting and workspace Clippy passed.
+The workspace test run with CUDA devices hidden initially failed one ABI
+check. The loader saw `/dev/accel/accel0` and tried the Gaudi2 backend.
+The device here is bound to `intel_vpu`. Selecting the tested SM70 library
+explicitly, still with CUDA hidden, gave **1396 passed, 0 failed, 22 ignored**
+including the ABI check. No loader code changed. Use the standard CUDA
+runtime library path and run from the repository root.
+
+```bash
+export CUDA_VISIBLE_DEVICES='' ONECAT_SM70_LIB_DIR="$PWD/build/cpp"
+export LD_LIBRARY_PATH="$ONECAT_SM70_LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export ONECAT_BACKEND_LIB="$ONECAT_SM70_LIB_DIR/lib1cat_sm70.so"
+cargo fmt --manifest-path crates/Cargo.toml --all -- --check
+cargo clippy --manifest-path crates/Cargo.toml --workspace --locked --all-targets -- -D warnings
+cargo test --manifest-path crates/Cargo.toml --workspace --locked --no-fail-fast
+```
+
+These tests cover the Rust workspace. GPU results above came from
+separate runs with the two V100s visible.

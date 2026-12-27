@@ -4,7 +4,11 @@ This guide covers the local SM70 deployment. [REPORT.md](REPORT.md) records
 Phase 1. [REPORT-PHASE2.md](REPORT-PHASE2.md) records the 256K profile and
 its measured limits. [Phase 3](REPORT-PHASE3.md) records the newer runtime,
 short-request checks and experimental branches. [Phase 12](REPORT-PHASE12.md)
-covers protocol and greedy verification experiments.
+covers protocol and greedy verification experiments. The
+[P12 device checks](REPORT-PHASE12-VALIDATION.md) follow a rejected draft
+through the KV cache. The [P12 application checks](REPORT-PHASE12-ACCEPTANCE.md)
+compare fresh and reused prefixes, first-token latency and decode time.
+The P12 measurements use isolated builds. The deployed profile remains P10.
 
 ## Hardware scope and source history
 
