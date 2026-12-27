@@ -244,3 +244,116 @@ error. Compare local output projections, their TP sum, post-attention
 normalization, residual and MLP outputs at the same logical row before
 changing either policy. The original probe source and executable were
 restored. Local evidence is in `build/p12diag/p0/dp70/` and `build/p12diag/dp70ab.log`.
+
+## P0 propagation through the first transformer block
+
+### Comparing only valid rows
+
+Pi-Bolt extended the isolated probe at source baseline `2a9e6f1c4a`. With
+the wider GEMM and matched sliding-window controls above, the new probe
+reproduced all 403 B and 381 A+B target IDs. Compare logical position 208 at
+sample index 5 in B and index 0 in the suffix of B after A. K16 was off.
+In B, rank 1 owns residual rows 139–277. Rank 0's residual at 208 is stale
+and is excluded. A+B uses Direct Push and both ranks have the same residual.
+The tiled projection writes a local result as well as the mailbox payload.
+
+| Stage at position 208 | Differing FP16 elements before matching normalization |
+|---|---:|
+| Gated attention, ranks 0 / 1 | 0 / 0 |
+| Local O projection before communication, ranks 0 / 1 | 0 / 0 |
+| Residual after post-attention norm, owner | 1 (index 225) |
+| Normalized MLP input, each rank | 2 (indices 225 and 889) |
+| MLP intermediate, ranks 0 / 1 | 807 / 868 |
+| Down projection, ranks 0 / 1 | 1114 / 1873 |
+| Residual after MLP, owner | 379 |
+
+The normalized input differed by at most 0.001953125. Within each run the
+replicated input agreed across ranks. The first observed difference lies
+inside the fused reduction and normalization step. The probe did not record
+the raw TP sum separately. Counts refer to FP16 elements, not individual bytes.
+
+### Aligning RMSNorm while retaining Direct Push
+
+The 278-row sequence-parallel pass used 256 threads. The 70-row Direct Push
+pass used 832, a different within-vector FMA order and multiplication by the
+reciprocal width. A local control kept Direct Push and applied the 256-thread
+loop, the sequence-parallel sum order and division by width on the 70-row
+pass. Logs confirmed 208 launches (two norms × 52 layers × two GPUs).
+These changes were tested together. Their individual contributions are unknown.
+
+The valid layer-0 residuals, normalized MLP input, MLP intermediate and layer-1
+Q at 208 then matched. All 272 packed prefix rows on rank 0 matched through
+layers 0–3. The next sampled gated attention difference occurred at layer 3,
+the first global layer. Layer 4 had 63 different KV rows starting at 208.
+The target generated 393 tokens and diverged from B at token 168. Agreement
+through more layers did not guarantee a longer matching generation.
+
+Local evidence under `build/p12diag/p0/` includes `chain208/probe.patch`,
+`chain208/compare.out` and `norm208/logs/source.diff`. The comparison script
+counts two bytes per differing half, even when only one byte changed.
+
+### Global attention and end-to-end replay
+
+With those controls retained, the final intervention also matched the global
+D128 partition count. Fresh B and A+B runs used the same diagnostic library.
+On **each** GPU B naturally used two partitions in 39 sliding and 13 global
+layers. For the 70-row suffix, logs confirmed 39 sliding selections changed
+from four to two and 13 global selections from three to two. The preceding
+normalization experiment already matched the sliding selections.
+
+| Cumulative control | First differing packed layer on rank 0 | B / A+B target lengths | First differing target token (1-based) |
+|---|---|---:|---:|
+| Normal scheduling | 0 | 403 / 360 | 168 |
+| Wider GEMM control | 1 | 403 / 408 | 168 |
+| Add matched sliding attention | 1 | 403 / 381 | 243 |
+| Add matched normalization | 4 | 403 / 393 | 168 |
+| Add matched global attention | None | 403 / 403 | None |
+
+Direct file comparison found all 52 rank-0 prefix dumps identical (272 rows
+each, 3,734,016 bytes total). The 278-token request had 0 versus 208 hits
+and produced identical 244-token generations. The 1051-token target hit 272
+in both runs and produced identical 403-token generations. Both pairs stopped
+normally. Token IDs and the full returned logprobs objects, including top-five
+entries, matched within each pair. The target also matched the original
+normal-dispatch B run. This checks the returned candidates, not every logit.
+
+Local audit from `build/p12diag` after capturing the private fixtures:
+
+```bash
+set -eu
+for n in 2 3; do
+  cmp <(jq -c '.choices[0] | [.token_ids,.logprobs]' "global208b.$n") \
+      <(jq -c '.choices[0] | [.token_ids,.logprobs]' "global208ab.$n")
+done
+cd p0/global208
+files=(runB/kv_prefix_p272_*.bin)
+test "${#files[@]}" -eq 52
+for f in "${files[@]}"; do cmp "$f" "runAB/${f##*/}"; done
+```
+
+This is a sufficient set of controls for one pair of histories. It is not
+a general scheduler policy. None of the shape guards or synchronous tensor
+copies is part of the deployed engine. Timing these probes would include
+device synchronization, tracing and file I/O.
+
+### Can the GEMM control be limited to QKVG?
+
+No for this replay. Pi-Bolt relinked the same normalization and attention
+objects with the earlier QKVG-only GEMM object. Both fresh servers used the
+new library. B still generated the original 403 IDs. At 208, gated attention
+remained identical on both ranks, but the local O projection already differed
+before TP communication (12 FP16 elements on rank 0 and 9 on rank 1).
+Layer 1 had 59 different packed rows starting at 208. A+B generated 381
+tokens with the first target difference at token 243. The narrower logger
+records only the pinned dimensions. It does not directly report the unpinned
+split count for every projection.
+
+The Pi-Bolt parent process exited during the second run. Its driver completed
+all three requests, wrote the response files and released the GPU pair. The
+results were checked independently against the dumps, library load records
+and request usage. From `build/p12diag/p0/narrow208/`, run
+`node ../chain208/cmp.js runB runAB` for the activation comparison.
+
+Future controls should vary O and Down projections separately and use other
+prefix lengths before evaluating a general consistency policy. Benchmark
+without probes and check task quality independently of token agreement.
