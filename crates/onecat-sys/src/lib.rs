@@ -174,6 +174,26 @@ pub fn device_count() -> Result<i32> {
     Ok(count)
 }
 
+/// Resolve the CUDA ordinal after CUDA_VISIBLE_DEVICES filtering and reordering.
+pub fn cuda_pci_bus_id(device_id: i32) -> Result<String> {
+    type GetBusId = unsafe extern "C" fn(*mut std::ffi::c_char, i32, i32) -> i32;
+    // SAFETY: The CUDA backend links libcudart. This is cudaDeviceGetPCIBusId's
+    // runtime signature and the backend handle stays loaded for the process lifetime.
+    let get_id = unsafe { loader::resolve_symbol::<GetBusId>(c"cudaDeviceGetPCIBusId") }
+        .ok_or_else(|| OnecatError::InvalidArg("CUDA PCI bus lookup unavailable".into()))?;
+    let mut buf = [0u8; 32];
+    // SAFETY: CUDA receives the exact length of this writable buffer.
+    let status = unsafe { get_id(buf.as_mut_ptr().cast(), buf.len() as i32, device_id) };
+    if status != 0 {
+        return Err(OnecatError::InvalidArg(format!(
+            "cannot resolve CUDA device {device_id} to PCI bus (CUDA error {status})"
+        )));
+    }
+    CStr::from_bytes_until_nul(&buf)
+        .map(|id| id.to_string_lossy().into_owned())
+        .map_err(|_| OnecatError::InvalidArg("invalid CUDA PCI bus ID".into()))
+}
+
 pub fn device_query(device_id: i32) -> Result<DeviceInfo> {
     let mut raw = OnecatDeviceInfo::default();
     check(unsafe { ffi::onecat_device_query(device_id, &mut raw) })?;

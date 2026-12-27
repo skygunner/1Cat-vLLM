@@ -6,14 +6,23 @@ use super::*;
 
 #[test]
 fn nvidia_smi_csv_checks_clocks_and_ecc() {
-    let csv = "0, Tesla V100-SXM2-32GB, 1530, 0, 128\n1, Tesla V100-SXM2-32GB, 1380, N/A, 256\n2, Tesla V100-SXM2-32GB, 1530, 3, 512\n";
-    let (gpus, v) = parse_nvidia_smi_csv(csv, 1500);
+    let csv = "00000000:AF:00.0, 0, V100, 1530, 0, 128\n00000000:B0:00.0, 1, T1000, 1380, N/A, 256\n00000000:B1:00.0, 2, V100, 1530, 3, 512\n";
+    let buses = [
+        "0000:af:00.0".into(),
+        "0000:b0:00.0".into(),
+        "0000:b1:00.0".into(),
+    ];
+    let (gpus, v) = parse_nvidia_smi_csv(csv, &buses, 1500);
     assert_eq!(gpus.len(), 3);
     assert_eq!(gpus[1].ecc, None);
     assert_eq!(v.len(), 3);
-    assert!(!parse_nvidia_smi_csv("", 1500).1.is_empty());
+    assert!(!parse_nvidia_smi_csv("", &buses, 1500).1.is_empty());
     assert!(v[1].contains("GPU 1 SM clock 1380"));
     assert!(v[2].contains("GPU 2 uncorrected ECC errors = 3"));
+    let (selected, errors) = parse_nvidia_smi_csv(csv, &[buses[2].clone(), buses[0].clone()], 1500);
+    assert_eq!(selected.len(), 2);
+    assert_eq!(errors, ["GPU 2 uncorrected ECC errors = 3"]);
+    assert!(parse_nvidia_smi_csv(csv, &buses[..1], 1500).1.is_empty());
 }
 
 #[test]

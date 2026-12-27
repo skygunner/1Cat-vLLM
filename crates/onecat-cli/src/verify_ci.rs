@@ -71,12 +71,25 @@ pub(crate) struct BenchGateThresholds {
 
 pub(crate) fn parse_nvidia_smi_csv(
     csv: &str,
+    buses: &[String],
     min_sm_mhz: i32,
 ) -> (Vec<GpuHygieneRow>, Vec<String>) {
     let mut gpus = Vec::new();
     let mut violations = Vec::new();
     for line in csv.lines().filter(|l| !l.trim().is_empty()) {
-        let p: Vec<&str> = line.split(',').map(str::trim).collect();
+        let Some((bus, counters)) = line.split_once(',') else {
+            violations.push(format!("Malformed nvidia-smi record: {line}"));
+            continue;
+        };
+        // NVML prints eight domain digits, CUDA normally prints four.
+        let bus = bus.trim().trim_start_matches('0');
+        if !buses
+            .iter()
+            .any(|id| id.trim_start_matches('0').eq_ignore_ascii_case(bus))
+        {
+            continue;
+        }
+        let p: Vec<&str> = counters.split(',').map(str::trim).collect();
         if p.len() != 5 {
             violations.push(format!("Malformed nvidia-smi record: {line}"));
             continue;
@@ -105,16 +118,40 @@ pub(crate) fn parse_nvidia_smi_csv(
             mem_used_mib,
         });
     }
-    if gpus.is_empty() {
-        violations.push("No GPU records found".into());
+    if gpus.is_empty() || gpus.len() != buses.len() {
+        violations.push(format!(
+            "Found {} of {} selected GPU records",
+            gpus.len(),
+            buses.len()
+        ));
     }
     (gpus, violations)
 }
 
-fn check_hardware_hygiene(min_sm_mhz: i32) -> Result<(Value, Vec<String>)> {
+fn check_hardware_hygiene(args: &VerifyArgs) -> Result<(Value, Vec<String>)> {
+    let count = if args.base_url.is_none() {
+        let name = args
+            .model
+            .as_deref()
+            .context("--model is required for a local benchmark")?;
+        let model = args
+            .models_root
+            .as_ref()
+            .map_or_else(|| PathBuf::from(name), |r| r.join(name));
+        let pack = args.packs_root.as_ref().map(|r| r.join(name));
+        crate::cache_cmd::resolve_auto_tp(args.tp, &[], &model, pack.as_deref())
+    } else if let Some(tp) = args.tp {
+        tp
+    } else {
+        usize::try_from(onecat_ops::device_count()?)?
+    };
+    ensure!(count > 0, "no CUDA devices selected");
+    let buses = (0..i32::try_from(count)?)
+        .map(onecat_ops::runtime::cuda_pci_bus_id)
+        .collect::<Result<Vec<_>, _>>()?;
     let out = Command::new("nvidia-smi")
         .args([
-            "--query-gpu=index,name,clocks.sm,ecc.errors.uncorrected.volatile.total,memory.used",
+            "--query-gpu=pci.bus_id,index,name,clocks.sm,ecc.errors.uncorrected.volatile.total,memory.used",
             "--format=csv,noheader,nounits",
         ])
         .output()
@@ -126,8 +163,11 @@ fn check_hardware_hygiene(min_sm_mhz: i32) -> Result<(Value, Vec<String>)> {
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    let (gpus, violations) =
-        parse_nvidia_smi_csv(&String::from_utf8_lossy(&out.stdout), min_sm_mhz);
+    let (gpus, violations) = parse_nvidia_smi_csv(
+        &String::from_utf8_lossy(&out.stdout),
+        &buses,
+        args.min_sm_mhz,
+    );
     let gpu_vals: Vec<Value> = gpus
         .iter()
         .map(|g| json!({"index": g.index, "name": g.name, "sm_mhz": g.sm_mhz, "ecc": g.ecc, "mem_used_mib": g.mem_used_mib}))
@@ -573,7 +613,7 @@ async fn verify(
         })
         .transpose()?;
     if !args.skip_hw_check {
-        let (hw, hw_fails) = check_hardware_hygiene(args.min_sm_mhz)?;
+        let (hw, hw_fails) = check_hardware_hygiene(args)?;
         report.insert("hardware".into(), hw);
         fails.extend(hw_fails);
     }
