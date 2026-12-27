@@ -21,6 +21,8 @@ fi
 CLIENT_HOST=$SERVE_HOST
 if [[ $CLIENT_HOST == 0.0.0.0 ]]; then CLIENT_HOST=127.0.0.1; fi
 : "${SERVE_PORT:=8080}"
+CLIENT_URL="http://${CLIENT_HOST}:${SERVE_PORT}"
+if [[ $CLIENT_HOST == *:* ]]; then CLIENT_URL="http://[${CLIENT_HOST}]:${SERVE_PORT}"; fi
 : "${SERVED_NAME:=muse-glimmer-1.5-30b}"
 if [[ -z "${ONECAT_REPO_ROOT:-}" ]]; then
   ONECAT_REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -120,9 +122,9 @@ check_port_free() {
 }
 
 wait_health() {
-  local base="http://${CLIENT_HOST}:${SERVE_PORT}" i
+  local i
   for i in $(seq 1 180); do
-    if curl --noproxy '*' -fsS --max-time 2 "${base}/ready" >/dev/null 2>&1; then
+    if curl --noproxy '*' -fsS --max-time 2 "${CLIENT_URL}/ready" >/dev/null 2>&1; then
       return 0
     fi
     sleep 2

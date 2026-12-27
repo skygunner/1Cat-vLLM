@@ -62,7 +62,7 @@ if [[ "${MODE}" == "--background" ]]; then
     tail -n 50 "${local_log}" >&2 || true
     die "server did not become ready; see ${local_log}"
   fi
-  printf 'READY http://%s:%s (profile %s)\n' "${SERVE_HOST}" "${SERVE_PORT}" "${PROFILE_NAME}"
+  printf 'READY %s (profile %s)\n' "$CLIENT_URL" "$PROFILE_NAME"
 else
   exec "${ONECAT_BIN}" "${ARGS[@]}"
 fi

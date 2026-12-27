@@ -42,6 +42,11 @@ done
 CUDA_VISIBLE_DEVICES=0,1
 if (free1=1000 check_gpus) 2>/dev/null; then die 'accepted GPU1 with insufficient free memory'; fi
 if (link=SYS check_gpus) 2>/dev/null; then die 'accepted NVLink to an unrelated GPU'; fi
+(
+  SERVE_HOST=::1
+  source "$SCRIPT_DIR/lib/common.sh"
+  [[ $CLIENT_URL == "http://[::1]:$SERVE_PORT" && $CLIENT_HOST == ::1 ]] || die 'invalid IPv6 loopback URL'
+)
 for profile in "$SCRIPT_DIR"/profiles/*.env; do
   name=${profile##*/}
   load_profile "${name%.env}"

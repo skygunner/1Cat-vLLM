@@ -6,8 +6,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${HERE}/lib/common.sh"
 OUT=${1:?usage: coding-phase2.sh NEW-OUTPUT-DIRECTORY}
 command -v jq >/dev/null || die 'jq is required'
-url="http://${CLIENT_HOST}:${SERVE_PORT}"
-[[ $CLIENT_HOST == 127.0.0.1 || $CLIENT_HOST == localhost ]] || die 'local service only'
+url=$CLIENT_URL
+[[ $CLIENT_HOST == 127.0.0.1 || $CLIENT_HOST == localhost || $CLIENT_HOST == ::1 ]] || die 'local service only'
 umask 077
 mkdir -- "$OUT"
 for i in 1 2; do
