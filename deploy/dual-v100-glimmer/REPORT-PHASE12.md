@@ -139,3 +139,33 @@ For the cold repeated input, library A (`14f61b20e0b2`) logged 832 P8 selections
 
 1. With the QKVG control active, compare logical position 208 during the 70-row and 278-row prefills of B. Verify Q and the full visible K/V range on both ranks before comparing pre-gate sliding-window attention and its reduction order. This short case is separate from long global D128 dispatch.
 2. Vary repetition at fixed length and target position. Add a cold 65711-token control and compare FP16 KV where it fits. Keep exact retrieval and termination as separate measurements.
+
+## P0 cold retrieval and attention controls
+
+### Matched 65711-token retrieval
+
+Pi-Bolt ran three fresh TP2 servers sequentially with the same diagnostic executable
+(`f03eca22aacb90ad`) and normal-dispatch logging library A (`14f61b20e0b217e8`).
+FP16 could not fit 98304 or 81920 tokens after model loading. All three successful
+runs therefore used 67584, enough for the unchanged 65711-token input and 768-token
+output limit. Each used temperature 0, seed 42, reasoning budget 64, chunk 4096,
+dynamic DFlash2 up to 7, concurrency 1 and no graphs. Server tokenization put the
+target at zero-based index 32924 in both texts. All three reported zero hits.
+
+| KV and input | Exact | Finish | Generated | TTFT | Prefill tok/s | Decode tok/s | Minimum sampled free MiB per GPU |
+|---|---|---|---:|---:|---:|---:|---:|
+| FP16 repeated | No | length | 768 | 25.027 s | 2626 | 146 | 1177 |
+| INT8 repeated | No | length | 768 | 25.030 s | 2625 | 152 | 277 |
+| INT8 varied | Yes | stop | 76 | 25.811 s | 2546 | 93 | 277 |
+
+The repeated FP16 and INT8 runs first differed at generated token 74. The INT8
+run matched all 768 IDs of the earlier partially cached run (16528 hits), despite
+different context limits. This failure can occur without reuse and with FP16.
+The varied case changes text content as well as repetition. It does not isolate
+a repetition threshold or distinguish model behavior from a shared engine issue.
+These are single runs with different output lengths. Free memory includes engine
+pool reservations, so the samples do not measure per-token codec storage costs.
+
+Local reproduction uses `build/p12diag/p0/cold65/run65.sh` and the existing
+private retrieval fixtures. See `summary-all.tsv`, `divergence.tsv` and each
+tokenization summary in the same directory.
