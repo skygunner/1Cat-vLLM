@@ -251,6 +251,59 @@ agreement. The `first_vs_shortref` column in the diagnostic output always
 uses tile's original reference. Use `first_vs_warm1` and `warm1_vs_warm2`
 for within-library comparisons in `build/p12diag/p0/warm/comparisons.tsv`.
 
+#### Where the two passes first differ
+
+Trace pair 6 on both ranks with diagnostic executables `b7055b521799`
+and `b6150ed6c91c` and the same tile library `43de5ff204af`.
+On a fresh process for each, replay the first five short prompts
+three times each, then the sixth twice. The instrumented runs reproduced
+each uninstrumented result, including all 128 IDs and probability objects.
+The first pass hit 48 of 511 positions and computed 463. Its repeat hit
+496 and computed 15. Compare the same logical positions in both runs.
+
+For positions 0–495 the global page numbers stayed fixed. The sliding
+window used different physical pages. Across both ranks and all 52 layers,
+the packed rows still matched byte for byte at three points, after the
+first prefill, before each warm layer wrote its suffix, and after warm
+prefill. Each comparison covered 496 × 52 × 2 × 264 = **13618176 bytes**.
+For the 15 recomputed positions, 1535 of 1560 packed rows differed
+(137484 of 411840 bytes). Exclude unowned residual scratch on rank 0
+from the 463-row pass. Rank 1 owned the 15 rows being compared.
+
+The differences at layer 0 were already visible **before attention**.
+
+| Layer 0 output | Changed FP16 elements, rank 0 / rank 1 | Elements per rank |
+|---|---:|---:|
+| Q | 45 / 67 | 30720 |
+| Gate | 65 / 59 | 30720 |
+| K | 1 / 6 | 1920 |
+| V | 3 / 3 | 1920 |
+| Attention | 334 / 798 | 30720 |
+
+The first probe captured the residual before the layer's input norm.
+A second probe also saved the normalized FP16 buffer immediately before
+`project_qkvg`. At positions 496–510 each buffer contained 99840 finite
+elements. The first and repeat passes on both ranks had identical bytes
+(SHA-256 prefix `78bf87812a5133e4` for each of the four files). The Q
+differences above reached 0.00390625 and 0.0078125 respectively.
+
+This places the first measured difference inside the layer-0 projection
+for these shapes, after input normalization and before the KV write.
+It does not identify a particular instruction or show that projection
+alone caused the later reversal at token 74. The second run matched all
+17 earlier responses on IDs, probabilities and cache counts. Its 1044
+matching captures include the input residual and the five outputs in
+the table across all layers. Check locally with
+`node build/p12diag/p0/normtail/cmp.js` and
+`sha256sum build/p12diag/p0/normtail/trace/*L00_input.bin`.
+
+The local check is `node build/p12diag/p0/warmtrace/analyze.js`.
+The first checker misread the block tables. The corrected pass accepted
+12 tables, 312 KV captures and the activation files from both ranks.
+Match each rank and pass by its own recorded call number. The two ranks
+can log in a different order. Both checkers used the original captures.
+Timings from the instrumented runs are excluded.
+
 ### Reproduce the two six-pair checks
 
 Run [test-prefix-parity.sh](test-prefix-parity.sh) against a fresh isolated
