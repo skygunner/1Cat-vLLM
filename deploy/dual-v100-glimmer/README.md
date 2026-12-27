@@ -213,7 +213,9 @@ Do not commit packs, logs, or `config.env`.
 
 ## Safety gates in start-server.sh
 
-Both 16 GB V100s must report a power limit of at least 150 W each.
+Select two GPUs by `nvidia-smi` index or GPU UUID in `CUDA_VISIBLE_DEVICES`
+(default `0,1`). The launcher passes their UUIDs to CUDA in that order.
+Both 16 GB V100s need at least 15,000 MiB free and a power limit of 150 W or more.
 The launcher reads the limits without changing them. Published benchmarks
 used 250 W. It also checks NVLink, idle GPUs, free VRAM, port availability,
 model files and planner preflight.

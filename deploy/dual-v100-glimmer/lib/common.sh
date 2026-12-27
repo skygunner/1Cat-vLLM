@@ -27,8 +27,8 @@ if [[ -z "${ONECAT_REPO_ROOT:-}" ]]; then
 fi
 export ONECAT_REPO_ROOT MODEL_DIR DFLASH2_DIR ONECAT_CACHE_DIR CUDA_HOME
 export LD_LIBRARY_PATH="${ONECAT_REPO_ROOT}/build/cpp:${CUDA_HOME}/lib64${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
-# Only the two V100s (logical ids 0,1 verified in check_gpus); T1000 on id 2 excluded.
-export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0,1}"
+# Default to the two V100s. Preserve an explicit selection, including an empty mask.
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-0,1}"
 ONECAT_BIN="${ONECAT_REPO_ROOT}/crates/target/release/onecat"
 SM70_LIB="${ONECAT_REPO_ROOT}/build/cpp/lib1cat_sm70.so"
 PIDFILE="${LOG_DIR}/onecat-serve.pid"
@@ -83,28 +83,34 @@ api_curl() {
 
 check_gpus() {
   command -v nvidia-smi >/dev/null || die "nvidia-smi not found"
-  local rows
-  rows="$(nvidia-smi --query-gpu=index,name,memory.total,power.limit --format=csv,noheader,nounits)"
-  local v100=0 idx name mem pwr
-  while IFS=',' read -r idx name mem pwr; do
-    idx="${idx// /}"; mem="${mem// /}"; pwr="${pwr// /}"
-    if [[ "${name}" == *"V100"* ]]; then
-      v100=$((v100+1))
-      [[ "${mem}" -ge 15000 && "${mem}" -le 17000 ]] || die "GPU ${idx} unexpected memory ${mem} MiB (want 16GB V100)"
-      awk -v p="$pwr" 'BEGIN {exit !(p ~ /^[0-9]+([.][0-9]+)?$/ && p+0 >= 150)}' ||
-        die "GPU $idx power limit ${pwr}W (need at least 150W)"
-    fi
-  done <<< "${rows}"
-  [[ "${v100}" -eq 2 ]] || die "expected exactly 2x V100, found ${v100}"
-  local topo
-  topo="$(nvidia-smi topo -m)"
-  grep -Eq 'GPU0.*NV[0-9]' <<< "${topo}" || die "NVLink NV# between GPU0/GPU1 not found in topo"
+  local -a selected ids=() uuids=()
+  local gpu row idx uuid name mem free_mb pwr
+  [[ $CUDA_VISIBLE_DEVICES =~ ^[^,]+,[^,]+$ ]] || die "select exactly two V100s"
+  IFS=, read -ra selected <<< "$CUDA_VISIBLE_DEVICES"
+  for gpu in "${selected[@]}"; do
+    row="$(nvidia-smi --query-gpu=index,uuid,name,memory.total,memory.free,power.limit \
+      --format=csv,noheader,nounits -i "$gpu")" || die "cannot query GPU $gpu"
+    IFS=, read -r idx uuid name mem free_mb pwr <<< "${row// /}"
+    [[ $idx =~ ^[0-9]+$ && $uuid == GPU-* && $name == *V100* &&
+       $mem =~ ^[0-9]+$ && $mem -ge 15000 && $mem -le 17000 ]] || die "GPU $gpu must be a 16 GB V100"
+    [[ $free_mb =~ ^[0-9]+$ && $free_mb -ge 15000 ]] || die "GPU $idx free memory too low: $free_mb MiB"
+    awk -v p="$pwr" 'BEGIN {exit !(p ~ /^[0-9]+([.][0-9]+)?$/ && p+0 >= 150)}' ||
+      die "GPU $idx power limit ${pwr}W (need at least 150W)"
+    ids+=("$idx")
+    uuids+=("$uuid")
+  done
+  [[ ${ids[0]} != "${ids[1]}" ]] || die "duplicate GPU ${ids[0]}"
+  nvidia-smi topo -m | awk -v a="GPU${ids[0]}" -v b="GPU${ids[1]}" '
+    # Some drivers underline the header even when stdout is a pipe.
+    { gsub(/\033\[[0-9;]*m/, "") }
+    NR == 1 { for (i=1; i<=NF; i++) if ($i == b) col=i+1 }
+    $1 == a && col && $col ~ /^NV[0-9]+$/ { linked=1 }
+    END { exit !linked }' || die "NVLink missing between GPUs ${ids[*]}"
+  # Launch in the verified order even when CUDA enumerates devices differently.
+  export CUDA_VISIBLE_DEVICES="${uuids[0]},${uuids[1]}"
   local procs
-  procs="$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader || true)"
+  procs="$(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader -i "$CUDA_VISIBLE_DEVICES")"
   [[ -z "${procs}" ]] || die "GPUs busy by other compute processes: ${procs}"
-  local free_mb
-  free_mb="$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits -i 0)"
-  [[ "${free_mb// /}" -ge 15000 ]] || die "GPU0 free memory too low: ${free_mb} MiB"
 }
 
 check_port_free() {

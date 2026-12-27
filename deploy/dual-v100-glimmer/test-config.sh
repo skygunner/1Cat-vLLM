@@ -20,13 +20,28 @@ done
 
 nvidia-smi() {
   case "$1" in
-    --query-gpu=index,*) printf '0, V100, 16160, 250.00\n1, V100, 16160, %s\n' "$watts" ;;
-    topo) echo 'GPU0 X NV6' ;;
+    --query-gpu=index,*)
+      case "$4" in
+        0|GPU-a) echo '0, GPU-a, V100, 16160, 16000, 250.00' ;;
+        1|GPU-b) echo "1, GPU-b, V100, 16160, ${free1:-16000}, $watts" ;;
+        2) echo '2, GPU-c, T1000, 4096, 4000, 50.00' ;;
+        *) return 1 ;;
+      esac ;;
+    topo) printf '  \033[4mGPU0 GPU1 GPU2\033[0m\nGPU0 X %s NV2\nGPU1 NV6 X SYS\n' "${link:-NV6}" ;;
     --query-compute-apps=*) return 0 ;;
-    --query-gpu=memory.free) echo 16000 ;;
     *) return 1 ;;
   esac
 }
+watts=250
+CUDA_VISIBLE_DEVICES=1,0
+check_gpus
+[[ $CUDA_VISIBLE_DEVICES == GPU-b,GPU-a ]] || die 'lost selected GPU order'
+for mask in '' 0 0,0 0,2 0,1,2; do
+  if (CUDA_VISIBLE_DEVICES=$mask check_gpus) 2>/dev/null; then die "accepted GPU mask $mask"; fi
+done
+CUDA_VISIBLE_DEVICES=0,1
+if (free1=1000 check_gpus) 2>/dev/null; then die 'accepted GPU1 with insufficient free memory'; fi
+if (link=SYS check_gpus) 2>/dev/null; then die 'accepted NVLink to an unrelated GPU'; fi
 for profile in "$SCRIPT_DIR"/profiles/*.env; do
   name=${profile##*/}
   load_profile "${name%.env}"
