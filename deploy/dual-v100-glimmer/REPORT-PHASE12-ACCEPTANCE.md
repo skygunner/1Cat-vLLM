@@ -424,6 +424,41 @@ This intervention cannot explain all historical score variation or
 establish an optimal default budget. The frozen sources, strict scoring
 and timings are in `build/p12diag/p0/{realcode,reason}/`.
 
+### Final application screen of tile
+
+Use the same Responses-fix executable `9ff69dcb63f17878` with both
+libraries. The driver finished even though its parent exited. An
+independent checker verified the intended library in all 12 processes,
+read the response files and recomputed the means from the benchmark
+output. The extra model and weight map files for the parity runs were
+empty. They provide no independent verification of the weight mappings.
+
+- The original 278-token B and 1051-token target matched across histories
+  on every ID and returned probability, with 237 and 360 generated tokens
+  respectively. B hit 0 or 208. Both targets hit 272. Each first differed
+  from its original baseline B-history IDs at generated token 168.
+- All six short and all six wide pairs matched on the updated binary.
+  The six longer held-out pairs above used the starting P12 executable.
+  These are 18 different input pairs, with 71–255 newly computed rows.
+- The 14 HTTP checks passed again, including 12 exact answers, two expected
+  truncations and 14 budget detail checks. Both code results at a budget
+  of 896 matched exactly. Reasoning usage was 896 and 518 tokens.
+
+Repeat the fixed K=7 screen with 16 decode steps in baseline, tile, tile,
+baseline order. Use cold prompts. Values below are TTFT in milliseconds.
+
+| Prompt | Baseline runs | Tile runs | Baseline mean | Tile mean | Change |
+|---:|---:|---:|---:|---:|---:|
+| 70 | 46.04, 46.55 | 60.45, 61.36 | 46.295 | 60.905 | +31.56% |
+| 128 | 70.99, 72.10 | 72.36, 72.60 | 71.545 | 72.480 | +1.31% |
+| 278 | 178.40, 174.85 | 177.96, 177.80 | 176.625 | 177.880 | +0.71% |
+
+Tile still brings the single-partition dense cost identified above.
+The 70-row regression repeated in both orders and exceeded the 5%
+investigation threshold. **Keep the baseline library.** Agreement on
+these pairs gives no evidence that the cost buys better task accuracy.
+See `build/p12diag/p0/qual/run.log` and `p0/qualcheck/audit.txt`.
+
 ## C · Long-context check on the selected build
 
 The group library failed the cross-boundary and short-performance gates.
