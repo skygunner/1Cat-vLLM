@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Paired prefix-parity client (CPU-side; loopback HTTP only).
-# Usage: test-prefix-parity.sh reference|verify <dir> <port> [wide|short]
+# Usage: test-prefix-parity.sh reference|verify <dir> <port> [wide|short|samehit]
 set -euo pipefail
 umask 077
 mode=${1:?expected reference or verify}
@@ -10,18 +10,22 @@ profile=${4:-wide}
 [[ $mode == reference || $mode == verify ]] || exit 2
 [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || exit 2
 (( port <= 65535 )) || exit 2
-[[ $profile == wide || $profile == short ]] || exit 2
+[[ $profile == wide || $profile == short || $profile == samehit ]] || exit 2
 mkdir -p "$dir"
 url="http://127.0.0.1:$port/v1/chat/completions"
 fails=0
 [[ $profile == short ]] && reps='[44,56,68,96,92,20]' \
   || reps='[300,600,900,1200,1500,1700]'
+# Samehit: pairs 1-3 reuse the wide geometry, but pair 3 A drops 900 -> 324 reps
+# (576 tokens) as the cache-reuse control probe.
+[[ $profile == samehit ]] && pairs=(1 2 3) || pairs=(1 2 3 4 5 6)
+[[ $profile == samehit ]] && areps='[300,600,324,1200,1500,1700]' || areps=$reps
 # Aligned A geometry: drop last D list numbers, append M words -> A_len % 16 == 0.
 A_DROP=(3 1 0 0 3 0)
 A_ADD=(2 0 1 5 2 1)
 
-gen() { # pair, max_tokens, a|b -> request JSON on stdout
-  jq -n --argjson i "$1" --argjson m "$2" --arg kind "$3" --argjson reps "$reps" \
+gen() { # pair, max_tokens, a|b [reps] -> request JSON on stdout
+  jq -n --argjson i "$1" --argjson m "$2" --arg kind "$3" --argjson reps "${4:-$reps}" \
     --argjson d "${A_DROP[$(( $1 - 1 ))]}" --argjson a "${A_ADD[$(( $1 - 1 ))]}" '
     def w: ["red","blue","green","gold","iron","sand"];
     def sw: ["north","south","east","west","up","down"];
@@ -77,13 +81,13 @@ valid() { # file a|b
 }
 bad() { printf 'pair %s: FAIL malformed\n' "$1"; fails=$((fails + 1)); }
 finish() {
-  (( fails == 0 )) || { echo "prefix-parity FAIL: $fails/6 pairs ($mode)" >&2; exit 1; }
-  echo "prefix-parity ok: 6 pairs ($mode)"
+  (( fails == 0 )) || { echo "prefix-parity FAIL: $fails/${#pairs[@]} pairs ($mode)" >&2; exit 1; }
+  echo "prefix-parity ok: ${#pairs[@]} pairs ($mode)"
 }
 
 if [[ $mode == reference ]]; then
-  for i in 1 2 3 4 5 6; do
-    gen "$i" 1 a > "$dir/req.$i.a.json"
+  for i in "${pairs[@]}"; do
+    gen "$i" 1 a "$areps" > "$dir/req.$i.a.json"
     gen "$i" 128 b > "$dir/req.$i.b.json"
     if post "$dir/req.$i.b.json" "$dir/reference.$i.json" \
       && valid "$dir/reference.$i.json" b; then
@@ -97,26 +101,32 @@ if [[ $mode == reference ]]; then
   finish
   exit 0
 fi
-for i in 1 2 3 4 5 6; do
-  if ! cmp -s <(gen "$i" 1 a) "$dir/req.$i.a.json" \
+for i in "${pairs[@]}"; do
+  if ! cmp -s <(gen "$i" 1 a "$areps") "$dir/req.$i.a.json" \
     || ! cmp -s <(gen "$i" 128 b) "$dir/req.$i.b.json"; then
     echo "request files missing, altered, or wrong profile ($profile)" >&2
     exit 1
   fi
 done
-for i in 1 2 3 4 5 6; do
+for i in "${pairs[@]}"; do
   if [[ ! -f $dir/reference.$i.json ]] \
-    || ! post "$dir/req.$i.a.json" "$dir/verify.$i.a.json" \
-    || ! post "$dir/req.$i.b.json" "$dir/verify.$i.b.json" \
-    || ! valid "$dir/reference.$i.json" b \
+    || ! valid "$dir/reference.$i.json" b; then
+    bad "$i"
+    continue
+  fi
+  # Samehit warmup pairs (1, 2) post B only; pair 3 A is the control probe.
+  afile=$dir/verify.$i.a.json
+  if [[ $profile == samehit && $i != 3 ]]; then afile=/dev/null
+  elif ! post "$dir/req.$i.a.json" "$afile"; then bad "$i"; continue; fi
+  if ! post "$dir/req.$i.b.json" "$dir/verify.$i.b.json" \
     || ! valid "$dir/verify.$i.b.json" b \
-    || ! valid "$dir/verify.$i.a.json" a; then
+    || { [[ $afile != /dev/null ]] && ! valid "$afile" a; }; then
     bad "$i"
     continue
   fi
   line=$(jq -rn --slurpfile R "$dir/reference.$i.json" \
     --slurpfile V "$dir/verify.$i.b.json" \
-    --slurpfile A "$dir/verify.$i.a.json" "$JQV"'
+    --slurpfile A "$afile" --argjson i "$i" --arg p "$profile" "$JQV"'
     ($R[0]) as $r | ($V[0]) as $v | ($A[0]) as $a
     | ($r.choices[0]) as $rc | ($v.choices[0]) as $vc
     | ($rc.token_ids) as $ri | ($vc.token_ids) as $vi
@@ -130,10 +140,18 @@ for i in 1 2 3 4 5 6; do
     | (if $lpf == 0 then "none" else "\($lpf)" end) as $lpd
     | (($ri == $vi) and ($rl == $vl) and ($rc.finish_reason == $vc.finish_reason)
        and ($r.usage.prompt_tokens == $v.usage.prompt_tokens)
-       and ($a.usage.prompt_tokens % 16 == 0)
-       and ($vh == $a.usage.prompt_tokens - 16) and ($vh > $rh)) as $good
+       and (if $p == "samehit"
+            then ([{p:599,h:0},{p:915,h:0},{p:1231,h:48}][$i - 1]) as $e
+              | ($r.usage.prompt_tokens == $e.p) and ($rh == $e.h) and ($vh == $e.h)
+              and ($i != 3 or ($a.usage.prompt_tokens == 576
+                  and $a.usage.prompt_cache_hit_tokens == 48))
+            else ($a.usage.prompt_tokens % 16 == 0)
+              and ($vh == $a.usage.prompt_tokens - 16) and ($vh > $rh) end)) as $good
+    | (if $p == "samehit" and $i == 3
+       then " a_hit=\($a.usage.prompt_cache_hit_tokens)"
+          + " a_prompt=\($a.usage.prompt_tokens)" else "" end) as $ax
     | "\(if $good then "ok" else "FAIL mismatch" end) ref_hit=\($rh) ver_hit=\($vh)"
-      + " miss=\($v.usage.prompt_cache_miss_tokens) id=\($idd) lp=\($lpd)"')
+      + " miss=\($v.usage.prompt_cache_miss_tokens) id=\($idd) lp=\($lpd)\($ax)"')
   printf 'pair %s: %s\n' "$i" "$line"
   [[ $line == ok* ]] || fails=$((fails + 1))
 done

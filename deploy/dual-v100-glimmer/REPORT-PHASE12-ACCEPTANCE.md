@@ -326,6 +326,53 @@ responses, missing candidates and insufficient cache reuse. A mismatch
 returns nonzero after all six pairs. Expect a nonzero verify result on
 the baseline for **both** profiles. This is a diagnostic outside CI.
 
+### Reproduce the 48-hit case
+
+Use the client in this checkout. The frozen client in the local archive
+predates `samehit`. Use the same isolated 64K profile as above, the
+updated executable `9ff69dcb63f1` and baseline library `353f5e1c08f2`.
+For each setting use two fresh processes, a new directory and the same
+server environment on both processes. For the first comparison unset
+`ONECAT_PARTS_MIN` on the servers. For the second set
+`ONECAT_PARTS_MIN=1537` on both servers before they start.
+
+```bash
+client=deploy/dual-v100-glimmer/test-prefix-parity.sh
+dir=$(mktemp -d)
+"$client" reference "$dir" 18184 samehit
+# Restart the isolated server with the same environment.
+"$client" verify "$dir" 18184 samehit
+```
+
+Reference sends B1, B2, B3. Verify sends B1, B2, A3, B3. Both warmups
+must miss fully at 599 and 915 tokens. A3 must hit 48 of 576, and both
+B3 calls must hit 48 of 1231. The client checks all B IDs, probability
+objects and finish reasons, including the two warmups. The
+[page trace](REPORT-PHASE12-VALIDATION.md#why-the-same-hit-count-can-give-different-probabilities)
+explains how equal admission hits can hide a later change.
+
+All four serial loads mapped the expected library. The live environment
+agreed with the requested setting in each process. All four B3 responses
+reached the 128-token limit.
+
+| Minimum new rows | Reference | Verify | Matching B3 IDs | First probability difference |
+|---|---|---|---:|---|
+| Default 1025 | Pass | Exit 1 on pair 3 only | 128/128 | Token 2 |
+| 1537 | Pass | Pass all three | 128/128 | None |
+
+The nonzero result is the expected regression signal. Check the live
+records under `build/p12diag/p0/samelean/live/`. Offline checks also
+rejected altered requests, wrong cache counts, changed warmup IDs or
+probabilities and malformed responses. Both older profiles still passed
+their known-good replays and failed when the cache hits were removed.
+
+Final review moved the saved B validation ahead of both requests in
+its pair. With reference 3 missing, the first draft sent B1, B2 and A3.
+The corrected client stopped that pair before A3. It also rejected a
+missing reference hit count before A3. All 27 offline checks behaved
+as expected, including exact replays of the four live arms above. The
+last ordering change was checked offline in `build/p12diag/p0/checkref/`.
+
 ## C · Fixed K and dynamic performance
 
 Both tracks ran baseline then group, followed by group then baseline.

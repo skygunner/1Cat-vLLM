@@ -275,14 +275,30 @@ to check. These data bound the claim to this history, build and hardware.
 ### Why the same hit count can give different probabilities
 
 For the [two-part control](REPORT-PHASE12-ACCEPTANCE.md#how-two-part-prefill-changes-the-arithmetic),
-start from the requests made by `test-prefix-parity.sh reference` with
-profile `wide`. Use B1 and B2 as warmups. Submit B3 next, or first submit
-A3 shortened from 900 to 324 repeated words, leaving everything else
-unchanged. Both B3 calls report 48 hits out of 1231. Both return 128
+use the [samehit profile](REPORT-PHASE12-ACCEPTANCE.md#reproduce-the-48-hit-case).
+It uses B1 and B2 from `wide` as warmups. Submit B3 next, or first
+submit A3 shortened from 900 to 324 repeated words, leaving everything
+else unchanged. Both B3 calls report 48 hits out of 1231. Both return 128
 identical IDs. Their first probability difference is at **token 2** on
 the baseline library. The group library reproduces this with dynamic K,
 fixed K=7 and speculation off. This is distinct from the earlier tie at
 token 175.
+
+On two fresh servers the first prediction agrees. The two histories
+can select different copies of the same prefix before the next prediction.
+
+```mermaid
+flowchart LR
+    W["B1 then B2"] --> B["B3 alone"]
+    W --> A["A3 computes 528 new rows"] --> AB["B3 after A3"]
+    B --> F["B3 hits 48 and computes 512 + 671"]
+    AB --> F
+    F --> E["Same B3 KV bytes at end of prefill"]
+    E -->|No A3| R["Keep B3 pages"]
+    E -->|After A3| S["Reuse 27 complete global pages from A3"]
+    R --> D["Token 2 probabilities differ"]
+    S --> D
+```
 
 Trace the stock CUDA library with diagnostic executable `300d644cb9ae`
 and dynamic K. Read packed K, V and scales through each layer's current
