@@ -2,6 +2,11 @@
 
 2026-12-28 · Local experiments on two 16 GB V100 SXM2 GPUs. Production files and Trident scores were left untouched. Base `abe87228a7`, protocol `e5eb663a61`, verification `2a0d5483e4`. Release hashes start with `ffb174f8d9df` (base), `17d9a4a490c2` (first combined candidate), `f03eca22aacb` (final build with shared message serialization and truncated-header fix). SM70 backend `353f5e1c08f2` throughout.
 
+The [paired-history checks](REPORT-PHASE12-VALIDATION.md) extend this
+initial investigation through the verifier and page tables. The
+[application report](REPORT-PHASE12-ACCEPTANCE.md) covers the later
+Responses usage fix, the numerical candidates and the deployment decision.
+
 ## Evidence and scope
 
 Read TRIDENT-1227-PAR.md, onecat-channels.md and onecat_channels.rs in the Trident diagnostics directory. Replayed archived inputs on loopback without executing any returned actions. Private prompts, outputs and judge material stay outside version control. Local evidence is in the ignored build/p12diag directory. The two original Quick-A initial scores were 84.7781 and 78.3122 with 49/60 each. Five categories have equal weight. One fewer success among three Agent tasks costs 6.6667 points, two additional reasoning successes add 1.7391 and one fewer coding success costs 1.5385. The recorded context and slot counts differed. Four historical controlled groups each passed 10/20 on four repeated tasks. No new full-paper accuracy estimate is implied.

@@ -345,3 +345,30 @@ and 126 proposed / 110 accepted draft tokens also matched the no-A
 control. This separates overlap in the cached prefix from the mere
 presence of an earlier request. The local checker is
 `node build/p12diag/p0/lcp/check.js`.
+
+### Keep the remap and change the arithmetic
+
+Restore the original A and rerun both traced histories. Keep the same
+binary and stock library. Set only `ONECAT_PARTS_MIN=1537` to avoid the
+mixed 512 + 671 pass. Verify the value in both live processes. The same
+27 global pages moved on each rank. The first moved from 139 to 107 as
+before. Both sliding-window maps stayed fixed.
+
+| Earlier A | Staging threshold | B hits | Global pages remapped per rank | Rows changed before decode | First B probability difference vs matching no-A history |
+|---|---:|---:|---:|---:|---:|
+| 493 common tokens | 1025 | 48 | 27 | 11232 | 2 |
+| 50 common tokens | 1025 | 48 | 0 | 0 | None |
+| 493 common tokens | 1537 | 48 | 27 | 0 | None |
+
+At 1537 all 493 common positions of A and B already agreed before the
+deduplication. The first differing KV position was 493, where the input
+tokens differ. Across the two B histories, 33798336 bytes matched at
+each capture point. The 128 IDs and probability objects matched each
+other and their uninstrumented runs at the same setting.
+
+These interventions separate the page switch from the precision of
+the values it selects. A switch with numerically identical pages was
+harmless here. The [timing screen](REPORT-PHASE12-ACCEPTANCE.md#a-cheaper-change-on-the-baseline-library)
+uses separate untraced runs. Check the captures with
+`node build/p12diag/p0/thkv/analyze.js`. The local result is
+`build/p12diag/thkv.analysis.txt`.

@@ -4,6 +4,18 @@ The [paired-history report](REPORT-PHASE12-VALIDATION.md) covers projections,
 normalization, D128 attention and the DFlash2 device traces. This report
 separates the API, workload and performance checks from the traced runs.
 
+## Decision
+
+Keep the P10 deployment intact. The P12 Responses change is committed
+and tested in isolation. No experimental GPU library was installed.
+
+| Question | Finding | Disposition |
+|---|---|---|
+| Does Responses report the committed reasoning budget? | 7/7 cases after the fix, 0/7 before | Keep the API fix |
+| Does #2204 always help on TP2? | Four mixed passes cost about 50–56 ms each and one changed the values selected on page reuse | Test `ONECAT_PARTS_MIN=1537` on TP2 with the baseline library |
+| Does the tile library make reuse deterministic? | 18/18 paired hits with 71–255 new rows matched, but one of six direct repeats changed IDs and TTFT rose 31.56% at 70 rows | Research only |
+| Does the near-limit profile fit? | Three correct retrievals in one chain, minimum observed free VRAM 297 MiB per card | Keep the measured limit and report the narrow margin |
+
 The starting executable is the isolated P12 build `f03eca22aacb90ad`.
 The baseline library is `353f5e1c08f2`. The first screened alternative
 is the grouped attention library `616bf845585c`. The latter also changes
@@ -211,6 +223,34 @@ mistook its sentinel for equal arrays (−1) for a mismatch. Correcting
 the script and rechecking the saved JSON agreed with the independent
 six-pair client. Inputs and outputs were unchanged.
 
+### Repeating the identical prompt leaves a shorter suffix
+
+On a fresh server per library, submit each short B body three times in
+a row, omitting A. The updated executable served 36 HTTP 200 responses.
+Each returned 128 IDs and stopped at the length limit. Each contained
+127 top-five probability entries and one forced end-of-reasoning entry.
+First hits were 0, 0, 48, 48, 48 and 48. Both repeats hit 336, 368, 384,
+448, 496 and 496 respectively. Only 7, 3, 15, 11, 7 and 15 rows remained.
+
+| Comparison | Baseline IDs | Baseline probabilities | Tile IDs | Tile probabilities |
+|---|---:|---:|---:|---:|
+| First pass vs first repeat | 6/6 | 0/6 | 5/6 | 0/6 |
+| First repeat vs second repeat | 6/6 | 6/6 | 6/6 | 6/6 |
+
+In all first-to-repeat comparisons the probabilities changed at token 1.
+For tile pair 6 the first 73 IDs agreed. At token 74 the first pass
+selected ID 146028 over 15240 by 0.21875 in log probability. Both warm
+passes selected 15240. Their runner-up gap was 0.328125 and their margin
+over 146028, now third, was 0.359375. This was a rank reversal without a
+tie. Both runs used 64 reasoning tokens. The test compares generated
+sequences, with no correctness score for a length-limited answer.
+
+The 15-row call is below the changed tiled GEMM and push normalization
+range. The D128 operator agreement alone cannot predict full-model
+agreement. The `first_vs_shortref` column in the diagnostic output always
+uses tile's original reference. Use `first_vs_warm1` and `warm1_vs_warm2`
+for within-library comparisons in `build/p12diag/p0/warm/comparisons.tsv`.
+
 ### Reproduce the two six-pair checks
 
 Run [test-prefix-parity.sh](test-prefix-parity.sh) against a fresh isolated
@@ -297,6 +337,58 @@ projection. The shorter decode length makes round-time comparisons with
 the previous sweep inappropriate. The local object lists, commands,
 hashes and timing records are in `build/p12diag/p0/onefactor/`.
 
+### A cheaper change on the baseline library
+
+The two-part control suggested testing the existing experimental
+`ONECAT_PARTS_MIN` setting independently of all kernel changes.
+The split candidates are bounded by one third and two thirds of the
+rows. Starting at 3 × 512 + 1 = **1537** guarantees that each part
+has at least 513 rows. This avoids a split that uses both SwiGLU
+epilogues in one step. It also leaves some otherwise uniform steps
+whole. The threshold applies to **new rows per step**, so a long
+prompt can encounter it on the last chunk.
+
+Use `9ff69dcb63f17878`, the baseline library, the same Track A setup,
+16 decode steps and the nine cold lengths below. Compare the default
+(1025), 1537, 1537 and default in that order. Start a new process for
+each run and verify the loaded library and the variable in that process.
+The cuts below are predictions from the TP2 cost model.
+
+| New rows | Default cut | Mean TTFT ms, default / 1537 | Prefill tok/s, default / 1537 |
+|---:|---|---:|---:|
+| 1024 | Whole | 395.70 / 395.26 | 2588 / 2591 |
+| 1025 | 384 + 641 | 472.20 / 418.12 | 2171 / 2452 |
+| 1152 | 384 + 768 | 482.21 / 427.21 | 2389 / 2697 |
+| 1183 | 512 + 671 | 536.61 / 484.50 | 2205 / 2442 |
+| 1280 | 512 + 768 | 542.88 / 491.76 | 2358 / 2603 |
+| 1408 | 640 + 768 | 527.92 / 531.79 | 2667 / 2648 |
+| 1536 | 768 + 768 | 558.27 / 558.42 | 2751 / 2751 |
+| 1537 | 768 + 769 | 607.47 / 608.10 | 2530 / 2528 |
+| 2048 | 1024 + 1024 | 733.34 / 736.23 | 2793 / 2782 |
+
+Across both orders the four mixed cuts saved 50.27–56.31 ms. At the other five
+points the mean TTFT change was under 1%. Mean accepted lengths matched
+at each point. Sixteen decode steps are too few to infer a decode gain.
+
+Repeat the 1231-token same-hit experiment on the original executable to
+match its baseline control. With 1537, both histories agreed on all 128
+IDs and all returned probabilities. Both proposed 126 draft tokens and
+accepted 110. Against default scheduling the IDs still agreed, but the
+returned probabilities differed at token 1. The two warmups and A were
+unchanged. See the [page comparison](REPORT-PHASE12-VALIDATION.md#why-the-same-hit-count-can-give-different-probabilities).
+
+On the updated executable both frozen 896-budget tasks still passed.
+For the 5219-token Chat input, the last step is 1123 rows after a
+4096-row chunk. Reported TTFT fell from 1.875 to 1.817 seconds. The
+1997-token Responses input stayed near 2778 prompt tokens/s. Each is
+a single comparison against the earlier frozen run.
+
+This is a **TP2 tuning candidate**. Set `ONECAT_PARTS_MIN=1537` only
+on the isolated process being measured. Unset it for the control.
+The existing model default and the deployment profile are unchanged.
+The data do not establish a TP4 or general GPU default. The raw table
+and verification files are in `build/p12diag/p0/threshold/`.
+
 ### Track B
 
 Dynamic DFlash2, the same 64K engine profile and one client. Time to first
@@ -357,6 +449,34 @@ responses matched the original, including visible text, reasoning, tools,
 phases, counts and termination. Group changed reasoning in both Rust and
 both Unicode cases. Final answers and actions still passed. These small
 tests cannot establish a benchmark accuracy change.
+
+### Two clients and request isolation
+
+Use the updated executable and baseline library with the 64K settings
+and `--max-concurrency 2`. A separate cold fixed-K=7 benchmark with
+`--concurrency 2 --prefill-lens 128 --decode-steps 48` reported
+`active_batch_hist={spec:{2:10},reg:{}}`. All ten speculative rounds
+had two active sequences.
+
+For HTTP, use dynamic K and freeze the two different retrieval answers
+from cases 03 and 04. On one fresh server submit A, B, A, B serially.
+On another submit A and B together, then both together in reverse order.
+Each input was 490 tokens with zero hits on first use and 480 on repeat.
+Each generated 271 tokens, including 256 reasoning tokens.
+
+| Schedule | Cold pair, ms | Warm pair, ms | Sequence rounds | Batch rounds | Peak running |
+|---|---:|---:|---:|---:|---:|
+| Serial | 1677.87 | 1176.39 | 140 | 140 | 1 |
+| Concurrent | 1210.08 | 723.50 | 140 | 70 | 2 |
+
+The times cover both requests. Serial times sum their individual
+client durations. A concurrent request could briefly wait, but each
+pair then ran 70 sequence rounds in 35 speculative batches. The scheduler
+reported two running requests in 31 samples. Counting open HTTP requests
+alone would not establish batching. All eight responses passed the frozen
+answer and protocol checks, including the reversed warm pair. This tests
+two short retrieval requests, without qualifying concurrency 2 for the
+256K profile. See `build/p12diag/p0/isolate/`.
 
 ### Reasoning limit versus total output
 
@@ -512,6 +632,27 @@ from that directory.
 sha256sum -c checksums.sha256
 cat run/tokenize-check.json run/summary.tsv run/samples-summary.json
 ```
+
+## Local reproduction package
+
+The ignored file `build/p12diag/p0/repro/p12-repro.tar.gz` has SHA-256
+`db1063d0bbfda99df809b2357852d1f8d240327ce3d16e6446356532681b1b02`.
+Use the `repro` copy. The earlier `kit` archive omitted dependencies.
+This package is local to the test machine. A clean checkout includes
+the [parity client](test-prefix-parity.sh) and these reports.
+
+The archive contains four independent patches for `4016850343`, the
+client, a generator for the two code tasks at both budgets, the raw
+FP16 comparison test, instructions and checksums. Each patch contains
+all three source files needed for that variant. Apply one per isolated
+checkout. For the operator check, use the built library directories
+from the span and tile checkouts as `build/p12diag/p0/span/lib` and
+`build/p12diag/p0/tile/lib` in the commands. The release test reproduced
+the six expected failures on span and passed eight cases on tile.
+
+No binaries, weights, private request history, captured outputs or
+device dumps are distributed. The patches describe the isolated
+experiments. They have no effect on the normal build.
 
 ## Verification environment
 
