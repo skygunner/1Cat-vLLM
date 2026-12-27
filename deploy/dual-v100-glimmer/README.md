@@ -59,14 +59,15 @@ graphs are off. HiCache uses automatic L2 with no explicit host budget.
 The three production sizes share [one configuration](profiles/phase2-prefill.sh).
 Only `--max-context` changes. The limit covers input and output together.
 
-| Foreground profile | Input tokens including template | Total context | Remaining output at that input |
-|---|---:|---:|---:|
-| `phase2-prefill-128k` | 131072 | 135168 | 4096 |
-| `phase2-prefill-192k` | 196608 | 200704 | 4096 |
-| `phase2-prefill-256k` (default) | 262144 | 266240 | 4096 |
+| Profile | Total context | Maximum templated input for 4096 output tokens |
+|---|---:|---:|
+| `phase2-prefill-128k` | 131072 | 126976 |
+| `phase2-prefill-192k` | 196608 | 192512 |
+| `phase2-prefill-256k` (default) | 262144 | 258048 |
 
-Reduce the input to allow more output, including reasoning.
-The 256K full-input run completed 75/75 serial
+The suffix gives the exact total in units of 1024 tokens. Include the chat
+template in the input count and allow for both reasoning and visible output.
+The historical 256K full-input run used a larger 266240-token limit and completed 75/75 serial
 requests in 302.30 s with 329 MiB minimum free per GPU. Most requests reused
 99.62% of their input. See [Phase 2 results](REPORT-PHASE2.md) for the cold
 and appended measurements, memory pressure and limits on interpreting them.
@@ -160,8 +161,8 @@ DEFAULT_THINKING_BUDGET=8192
 ```
 
 The output allowance covers reasoning and the final answer together.
-The server clamps it to the remaining context. At 262144 input tokens
-the default profile has only 4096 positions left. On Chat Completions,
+The server clamps it to the remaining context. At 258048 input tokens
+the default profile has 4096 positions left. On Chat Completions,
 `max_completion_tokens` or `max_tokens` overrides the output default.
 Use `reasoning_effort` to change the template strength and
 `thinking_token_budget` to override the reasoning budget. A server
@@ -226,7 +227,7 @@ bash deploy/dual-v100-glimmer/monitor-gpu.sh 600 /path/gpu.csv   # 1s CSV poll
 
 # Optional replay and benchmark commands require an idle maintenance window.
 bash deploy/dual-v100-glimmer/coding-phase2.sh /tmp/onecat-coding-replay  # live service
-bash deploy/dual-v100-glimmer/bench-phase2.sh phase2-prefill-256k /path/bench.log 262144 128  # stopped service
+bash deploy/dual-v100-glimmer/bench-phase2.sh phase2-prefill-256k /path/bench.log 258048 128  # stopped service
 ```
 
 ## Known limitations

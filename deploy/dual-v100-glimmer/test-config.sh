@@ -5,7 +5,7 @@ source "$(dirname "$0")/lib/common.sh"
 
 # Production sizes must differ only in their total context limit.
 production_args() {
-  local size=$1 limit=$2
+  local size=$1 limit=$(($1 * 1024))
   unset ONECAT_GLIMMER_PREFIX_SLOTS
   load_profile "phase2-prefill-${size}k"
   [[ $PROFILE_NAME == "phase2-prefill-${size}k" && $PROFILE_USE_DFLASH2 == 1 &&
@@ -13,8 +13,8 @@ production_args() {
      " ${PROFILE_ARGS[*]} " == *" --max-context $limit "* ]] || die "invalid ${size}K profile"
   printf '%q ' "${PROFILE_ARGS[@]/#$limit/CONTEXT}"
 }
-reference=$(production_args 256 266240)
-for args in "$(production_args 128 135168)" "$(production_args 192 200704)"; do
+reference=$(production_args 256)
+for args in "$(production_args 128)" "$(production_args 192)"; do
   [[ $args == "$reference" ]] || die "production arguments differ beyond --max-context"
 done
 
@@ -30,6 +30,10 @@ nvidia-smi() {
 for profile in "$SCRIPT_DIR"/profiles/*.env; do
   name=${profile##*/}
   load_profile "${name%.env}"
+  if [[ $PROFILE_NAME =~ -([0-9]+)k$ ]]; then
+    limit=$((BASH_REMATCH[1] * 1024))
+    [[ " ${PROFILE_ARGS[*]} " == *" --max-context $limit "* ]] || die "wrong context for $PROFILE_NAME"
+  fi
   for watts in 150.00 250 300; do check_gpus; done
   for watts in 149.99 N/A; do
     if (check_gpus) 2>/dev/null; then die "accepted $watts W"; fi
