@@ -71,7 +71,77 @@ hit the expected checkpoint.
 The baseline matched all returned probabilities on **0/6**. Group
 matched **6/6**, including IDs and finish reasons. Shortening the prefix
 also changes positions and attention lengths. This is evidence for a
-limited range of shapes, not proof of a specific kernel cause.
+limited range of shapes. The following experiment holds the prompts fixed.
+
+### Isolate the fused SwiGLU rounding boundary
+
+Replay pair 1 with the prefill probes. Add one more request after B in
+each history to retrieve the first 592 rows for comparison. The additional
+request hit 592 in both histories. Check that the two B outputs reproduce
+the group runs without probes before inspecting the tensors.
+
+In the first comparison tool, matching complete filenames from snapshots
+of unequal length compared zero layers. Its two cross-length results were
+discarded. The corrected tool matches by layer and attention kind, requires
+52 unique layers and validates every file size before comparing rows.
+
+- Across all 52 layers on rank 0, the packed 528-row prefix matched the
+  first 528 rows of both later snapshots, 7248384 bytes per comparison.
+  The two 592-row snapshots differed on 3264 rows, all in positions
+  528–591 of layers 1–51. Each of the 39 saved SWA layers matched its
+  corresponding restore within each arm.
+- At positions 596–598 the layer 0 attention result, O projection and
+  normalized hidden state agreed on both ranks. Compare residuals only
+  on the owning rank. The first sampled difference was at the MLP
+  intermediate, with maximum absolute error 0.0078125 on each rank.
+- In `project_swiglu_mlp`, the 599-row pass stores FP16 Gate and Up
+  before SiLU and multiplication. The 71-row tiled path applies SiLU
+  and multiplication directly to FP32 accumulators after scaling, then
+  rounds the product. Both choices are valid in isolation.
+
+Change only the single-partition tiled NVFP4 epilogue in the research
+library. Round each scaled operand to FP16 independently before computing
+the activation in FP32. Only two PTX entries changed, for 64- and 80-row
+tiles. The strict audit reported no failures. In this variant
+(`1e29dbc28bfb`), the sampled MLP and all 52 sampled owner residuals
+matched. All **8126976 bytes** of the two 592-row snapshots agreed.
+
+On uninstrumented replay, the six reference B outputs retained the group
+IDs. Pair 3 had different probabilities between libraries, starting at
+the first token. The cause of this cross-library difference remains open.
+Across histories within the new variant, the two arms matched IDs on
+6/6 and probabilities on **5/6**. Pair 6 still differed at the first
+probability entry. Its 2191 positions exceed the 2048 attention guard.
+Agreement with a path that rounds earlier does not prove higher accuracy.
+
+The local comparison commands use `build/p12diag/p0` as working directory.
+
+```bash
+node round/tools/cmp_kv.js map528
+node round/tools/cmp_kv.js round
+```
+
+### Reproduce the two six-pair checks
+
+Run [test-prefix-parity.sh](test-prefix-parity.sh) against a fresh isolated
+loopback server for each invocation. Use the same 64K TP2 profile, backend,
+template and model weights in both arms. Restart between reference and
+verify to clear the cache. Keep separate directories for each variant.
+
+```bash
+client=deploy/dual-v100-glimmer/test-prefix-parity.sh
+dir=$(mktemp -d)
+"$client" reference "$dir" 18185 wide
+# Restart the isolated server before the next command.
+"$client" verify "$dir" 18185 wide
+```
+
+Use `short` instead of `wide` on both commands for the smaller prompts.
+The client checks the exact generated requests before verification and
+reports one-based ID and logprob differences separately. It rejects bad
+responses, missing candidates and insufficient cache reuse. A mismatch
+returns nonzero after all six pairs. Expect a nonzero verify result on
+the baseline for **both** profiles. This is a diagnostic outside CI.
 
 ## C · Fixed K and dynamic performance
 
