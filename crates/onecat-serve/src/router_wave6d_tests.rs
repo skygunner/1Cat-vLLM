@@ -219,6 +219,41 @@ fn session_affinity_lru_ttl_and_sticky_load_priority() {
 }
 
 #[tokio::test]
+async fn capacity_503_with_stalled_body_times_out_and_releases_worker() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stalled = Router::new().route(
+        "/v1/responses",
+        post(|| async {
+            let body = futures::stream::pending::<Result<String, std::io::Error>>();
+            (StatusCode::SERVICE_UNAVAILABLE, Body::from_stream(body))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, stalled).await.unwrap() });
+    let pool = PrefixAwareRouter::new(RouterConfig {
+        workers: vec![format!("http://{addr}")],
+        request_timeout_secs: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let req = Request::post("/v1/responses")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"input":"hello"}"#))
+        .unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(3),
+        build_dp_router(Arc::clone(&pool)).oneshot(req),
+    )
+    .await;
+    server.abort();
+    assert_eq!(
+        result.unwrap().unwrap().status(),
+        StatusCode::GATEWAY_TIMEOUT
+    );
+    assert_eq!(pool.total_in_flight(), 0);
+}
+
+#[tokio::test]
 async fn proxy_captures_response_id_forwards_headers_and_preserves_health_on_capacity_503() {
     let w0_hits = Arc::new(AtomicUsize::new(0));
     let w1_hits = Arc::new(AtomicUsize::new(0));
