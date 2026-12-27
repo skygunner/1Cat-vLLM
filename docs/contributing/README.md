@@ -1,16 +1,16 @@
-# 1Cat-vLLM V2 Developer Guide
+# 1CatRT V2 Developer Guide
 
-Welcome to **1Cat-vLLM V2** (`1CatAI/1Cat-vLLM`). All active development targets the pure-Rust 2024 + AOT SM70 CUDA 12.8 stack (`crates/` + `csrc/sm70/`).
+Welcome to **1CatRT V2** (`1CatAI/1CatRT`). All active development targets the pure-Rust 2024 + AOT CUDA 12.8 stack (`crates/` and `csrc/`).
 
 > Legacy Python/PyTorch V1 is preserved read-only on `release/v1.6` / tag `v1.6.1`. Do not introduce Python files (`.py`), `libtorch`, `libpython`, or Triton JIT dependencies into V2.
 
 ## 1. Repository Layout
 
-- `csrc/sm70/include/onecat/` — Pure C99 public C ABI headers (`<= 800 LOC`, zero CUDA/C++/STL/Torch headers).
-- `csrc/sm70/runtime/` — L0 CUDA runtime (`DeviceSession`, `VramPool`, `PinnedRing`, `GraphCache`, `abi_layout.cpp`).
-- `csrc/sm70/comm/` — L1 NVLink 1-RTT LL / DirectPush / P2P-LL communicators and dynamic-`dlopen` IB NCCL.
-- `csrc/sm70/kernels/<family>/` — L2 AOT `sm_70` kernels strictly partitioned across 8 capability families (`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision`; `<= 1,500 LOC/file`, `max_lmem == 0B`).
-- `csrc/sm70/tests/` — CTest silicon & ABI layout suite.
+- `csrc/core/include/onecat/` — Pure C99 public C ABI headers (`<= 800 LOC`, zero CUDA/C++/STL/Torch headers).
+- `csrc/core/runtime/` — L0 CUDA runtime (`DeviceSession`, `VramPool`, `PinnedRing`, `GraphCache`, `abi_layout.cpp`).
+- `csrc/core/comm/` — L1 NVLink 1-RTT LL / DirectPush / P2P-LL communicators and dynamic-`dlopen` IB NCCL.
+- `csrc/{core,sm70,sm86}/kernels/<family>/` — L2 shared and architecture-specific kernels strictly partitioned across 8 capability families (`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision`; `<= 1,500 LOC/file`, `max_lmem == 0B`).
+- `csrc/core/tests/` and `csrc/{sm70,sm86}/tests/` — CTest ABI layout and device suites.
 - `crates/` — 10-crate Rust 2024 workspace (`onecat-sys` → `onecat-ops` → `onecat-{plan,kv,weights,vision,models}` → `onecat-engine` → `onecat-{serve,cli}`).
 - `tools/v2/` — Hygiene gate (`check_v2_hygiene.sh`), release bundler (`package_release.sh`), and optional remote SSH build helper (`remote_build_sm70.sh`).
 - `docker/Dockerfile.v2` — Lean multi-stage CUDA 12.8 builder & runtime container.
@@ -25,8 +25,8 @@ Before writing code, read:
 ### Clone & Prerequisites
 
 ```bash
-git clone https://github.com/1CatAI/1Cat-vLLM.git
-cd 1Cat-vLLM
+git clone https://github.com/1CatAI/1CatRT.git
+cd 1CatRT
 ```
 
 Required tools on Linux x86_64 with NVIDIA CUDA Toolkit 12.8 (minimum 12.0):
@@ -86,7 +86,7 @@ Override remote paths via `ONECAT_REMOTE_SRC`, `ONECAT_REMOTE_BUILD`, `ONECAT_RE
 
 ## 4. Submitting Pull Requests
 
-- **Search first**: Check [existing issues](https://github.com/1CatAI/1Cat-vLLM/issues) and open PRs before starting work.
+- **Search first**: Check [existing issues](https://github.com/1CatAI/1CatRT/issues) and open PRs before starting work.
 - **PR title prefixes**: Use concise prefixes such as `[Bugfix]`, `[Kernel]`, `[Model]`, `[Engine]`, `[Serve]`, `[CI/Build]`, or `[Doc]`.
 - **Sign-off.** Review the [contribution terms](../../CONTRIBUTING.md#pull-requests-licensing-and-ai-disclosure) and sign off each commit with `git commit -s`.
 - **AI-Assisted Work**: Follow [AGENTS.md](../../AGENTS.md) — disclose AI tools in the PR description, add `Co-authored-by:` commit trailers, and ensure a human reviewer validates every changed line and test result.

@@ -1,6 +1,6 @@
-# 1Cat-vLLM v2 代码库导航、算子与模型开发规范及演进规划
+# 1CatRT V2 代码库导航、算子与模型开发规范及演进规划
 
-> **适用基线**：`1Cat-vLLM v2.3.0`（ABI `20301`，纯 Rust 2024 + SM70 CUDA C++20 零 PyTorch/零 Python 推理引擎）。
+> 本文以 `1CatRT 2.1.0` 为基线。Rust 2024 引擎与 SM70、SM86 CUDA C++20 后端采用 ABI `20400`。
 > **精简规则宪章（CI 强约束）**：[`docs/contributing/1cat-v2-architecture.md`](../contributing/1cat-v2-architecture.md)。
 > **历史 V1 归档**：旧版 PyTorch/Python 实现只读保留于 `release/v1.6` 分支与 `v1.6.1` Tag，严禁向 V2 主干回流任何 `.py` / `libtorch` 依赖。
 
@@ -13,7 +13,7 @@
 3. [可复用资产目录（共享积木与 8 大算子族）](#3-可复用资产目录共享积木与-8-大算子族)
 4. [算子开发规范（SM70 CUDA → C ABI → Rust Ops）](#4-算子开发规范sm70-cuda--c-abi--rust-ops)
 5. [模型接入与量化扩展规范（Plan → Weights → Models → Serve）](#5-模型接入与量化扩展规范plan--weights--models--serve)
-6. [20 道自动化防腐门禁与 L0–L5 验收标准](#6-20-道自动化防腐门禁与-l0l5-验收标准)
+6. [自动化检查与日常命令](#6-自动化检查与日常命令)
 7. [工程演进规划（v2.3 → v2.4 → v3.0）](#7-工程演进规划v23--v24--v30)
 
 ---
@@ -27,7 +27,7 @@ V1 时期项目逐步演变为难以维护的“屎山”，根本原因只有�
 4. **跳过抽象层写特判**：在调度器/服务层到处 `if model == "xxx"`，且模型直接耦合底层 CUDA 指针；
 5. **只看接收率不看验证成本**：投机解码被高接受率掩盖了慢验证核，回归测试没有双轨隔离。
 
-**V2 用“架构分层 + CI 机器强制执行（20/20 门禁）”彻底封死这五条退路**——凡是规范里能写成脚本检查的，全部已固化进 [`tools/v2/check_v2_hygiene.sh`](../../tools/v2/check_v2_hygiene.sh) 和 `onecat audit-ptx --strict`。
+自动化检查见 [`tools/v2/check_v2_hygiene.sh`](../../tools/v2/check_v2_hygiene.sh) 和 `onecat audit-ptx --strict`。
 
 ---
 
@@ -37,13 +37,13 @@ V1 时期项目逐步演变为难以维护的“屎山”，根本原因只有�
 flowchart TD
     L5["L5: onecat-cli / onecat-serve<br/>CLI · DP Router · OpenAI/Anthropic/Responses · Grammar · Parsers"]
     L4["L4: onecat-engine<br/>Pure-Phase Continuous Batching · Async Overlap · PP4xTP4 · AdaptiveSpec"]
-    L3A["L3: onecat-models<br/>blocks/* 共享积木 + 6 大模型家族 (零 unsafe, <=800 LOC)"]
+    L3A["L3: onecat-models<br/>blocks/* 共享积木 + 模型家族 (零 unsafe, <=800 LOC)"]
     L3B["L3: onecat-plan / onecat-weights / onecat-kv / onecat-vision<br/>SM70ExecutionPlan · 纯 Rust .1cw Packer · RadixCache · SM70 ViT"]
-    L25["L2.5: onecat-ops -> onecat-sys<br/>类型安全包装器 -> 唯一 extern C FFI (294 符号, ABI 20301 布局校验)"]
-    ABI["Pure C ABI: csrc/sm70/include/onecat/*.h (<=800 LOC, 零 CUDA/Torch 头文件)"]
-    L2["L2: csrc/sm70/kernels/{common,gemm,attention,moe,norm_quant,ssm,spec_decode,vision}<br/>1,504 SM70 Kernel, max_lmem == 0B, <=1500 LOC"]
-    L1["L1: csrc/sm70/comm/{nvlink_*, nccl_comm}<br/>1-RTT LL AllReduce · DirectPush · P2P-LL Top1x · IB NCCL"]
-    L0["L0: csrc/sm70/runtime/*<br/>DeviceSession · VramPool · PinnedRing · GraphCache · Abort · Trace"]
+    L25["L2.5: onecat-ops -> onecat-sys<br/>类型安全包装器 -> 唯一 extern C FFI (420 个声明, ABI 20400 布局校验)"]
+    ABI["Pure C ABI: csrc/core/include/onecat/*.h (<=800 LOC, 零 CUDA/Torch 头文件)"]
+    L2["L2: csrc/{core,sm70,sm86}/kernels/{common,gemm,attention,moe,norm_quant,ssm,spec_decode,vision}<br/>max_lmem == 0B, <=1500 LOC"]
+    L1["L1: csrc/core/comm/{nvlink_*, nccl_comm}<br/>1-RTT LL AllReduce · DirectPush · P2P-LL Top1x · IB NCCL"]
+    L0["L0: csrc/core/runtime/*<br/>DeviceSession · VramPool · PinnedRing · GraphCache · Abort · Trace"]
 
     L5 --> L4
     L4 --> L3A
@@ -61,27 +61,27 @@ flowchart TD
 
 > **依赖方向铁律**：严格单向无环（`L5 → L4 → L3 → L2.5 → C ABI → L2/L1/L0`）。严禁反向依赖或跨层跳过 `onecat-ops` 直接调用 `onecat-sys`。
 
-### 2.1 C++/CUDA 层导航（`csrc/sm70/`）
+### 2.1 C++/CUDA 层导航（`csrc/`）
 
 | 目录 | 层级 | 职责 | 文件组织规则 |
 |---|---|---|---|
-| `csrc/sm70/include/onecat/` | **C ABI** | 唯一对外纯 C 契约：`types.h`, `runtime.h`, `comm.h`, `trace.h`, `ops.h` 及按能力拆分的 `ops_{gemm,attention,moe,norm_quant,ssm,spec_decode,vision}.h` | 100% 纯 C99（零 CUDA/C++/STL/Torch 头文件）；每文件 `<= 800 LOC`；**禁止模型名/形状前缀** |
-| `csrc/sm70/runtime/` | **L0** | `device_session.cpp`, `vram_pool.cpp`, `pinned_ring.cpp`, `graph_cache.cpp`, `abort_coordinator.cpp`, `cuda_trace.cpp`, `error.cpp`, `abi_layout.cpp` | 管理 CUDA 上下文、显存池、Pinned Ring、CUDA Graph 缓存与 119 个 ABI struct 布局表 |
-| `csrc/sm70/comm/` | **L1** | `nvlink_allreduce.cu`, `nvlink_direct_push.cu`, `nvlink_fused_norm.cu`, `nvlink_p2p_ll.cu`, `nvlink_comm_init.cu`, `nccl_comm.cpp` | 节点内 4×V100 NVLink 1-RTT LL 通信、DirectPush 融合 AllReduce+RMSNorm、跨节点 IB NCCL |
-| `csrc/sm70/kernels/<family>/` | **L2** | 严格限定 **8 个能力族目录**：`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision` | 每文件 `<= 1,500 LOC`；零 `getenv()`；全 `sm_70` AOT 编译；`max_lmem == 0B` |
-| `csrc/sm70/tests/` | **L0 CI** | 8 套独立 SM70 CTest：`test_abi_layout`, `test_runtime_comm`, `test_gemm_moe_norm`, `test_attn_ssm_spec`, `test_qwen4_v41_inkling`, `test_vision`, `test_wna16`, `test_gguf` | 新增算子必须进入对应能力族 CTest，并在 `test_abi_layout.cu` 注册新描述符 |
+| `csrc/core/include/onecat/` | **C ABI** | 唯一对外纯 C 契约：`types.h`, `runtime.h`, `comm.h`, `trace.h`, `ops.h` 及按能力拆分的 `ops_{gemm,attention,moe,norm_quant,ssm,spec_decode,vision}.h` | 100% 纯 C99（零 CUDA/C++/STL/Torch 头文件）；每文件 `<= 800 LOC`；**禁止模型名/形状前缀** |
+| `csrc/core/runtime/` | **L0** | `device_session.cpp`, `vram_pool.cpp`, `pinned_ring.cpp`, `graph_cache.cpp`, `abort_coordinator.cpp`, `cuda_trace.cpp`, `error.cpp`, `abi_layout.cpp` | 管理 CUDA 上下文、显存池、Pinned Ring、CUDA Graph 缓存与 159 个 ABI struct 布局表 |
+| `csrc/core/comm/` | **L1** | `nvlink_allreduce.cu`, `nvlink_direct_push.cu`, `nvlink_fused_norm.cu`, `nvlink_p2p_ll.cu`, `nvlink_comm_init.cu`, `nccl_comm.cpp` | 节点内 4×V100 NVLink 1-RTT LL 通信、DirectPush 融合 AllReduce+RMSNorm、跨节点 IB NCCL |
+| `csrc/{core,sm70,sm86}/kernels/<family>/` | **L2** | 严格限定 **8 个能力族目录**：`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision` | 每文件 `<= 1,500 LOC`；零 `getenv()`；按目标架构 AOT 编译；`max_lmem == 0B` |
+| `csrc/core/tests/`、`csrc/sm70/tests/`、`csrc/sm86/tests/` | **L0 CI** | CTest 用例包括 `test_abi_layout`, `test_runtime_comm`, `test_gemm_moe_norm`, `test_attn_ssm_spec`, `test_qwen4_v41_inkling`, `test_vision`, `test_wna16`, `test_gguf` | 新增算子必须进入对应能力族 CTest，并在 `test_abi_layout.cu` 注册新描述符 |
 
 ### 2.2 Rust 2024 工作空间导航（`crates/`，共 10 个 Crate）
 
 | Crate | 层级 | 核心职责与关键模块 | 修改边界（什么该放这里 / 什么不该） |
 |---|---|---|---|
-| `onecat-sys` | **L2.5** | 唯一允许 `extern "C"` 的 crate：`ffi.rs`（294 符号，ABI `20301`）、`lib.rs`（C struct 定义）、`abi_layout_tests.rs`（结构体布局校验） | 只做 1:1 原始绑定，不写业务逻辑 |
+| `onecat-sys` | **L2.5** | 唯一允许 `extern "C"` 的 crate：`ffi.rs`（420 个声明，ABI `20400`）、`lib.rs`（C struct 定义）、`abi_layout_tests.rs`（结构体布局校验） | 只做 1:1 原始绑定，不写业务逻辑 |
 | `onecat-ops` | **L2.5** | 将 `onecat-sys` 封装为类型安全 Rust API：`runtime.rs`（含 `query_backend_info`）、`linear.rs`（含 LoRA BGMV）、`attention.rs`, `moe.rs`, `norm_hc.rs`, `ssm.rs`, `spec.rs`, `vision.rs`, `comm.rs`, `mem.rs` | 吸收全部 `unsafe`；所有调用必须传 descriptor struct（禁止 `clippy::too_many_arguments` 例外） |
 | `onecat-plan` | **L3** | `EngineConfig`（硬上限 `<= 25` 字段）、`ModelConfig` / `ModelFamily` 解析、`SM70ExecutionPlan` 显存/并发/分桶确定性规划、`backend.rs`（`ArchBackend` / `BackendCapabilities` / `resolve_backend_library` 多架构插件边界） | 唯一配置与策略事实来源；禁止在模型/引擎里私自读环境变量 |
 | `onecat-kv` | **L3** | `PagedKvAllocator`、SGLang 风格 `RadixCache`（LPM 最长前缀匹配 + LoRA 多租户隔离 + LRU 驱逐）、`HybridPrefixCache`（Qwen4 QSA+PLE / Inkling-2 SConv 全量递归 L2 CPU HiCache） | 与具体模型解耦，只通过 block id 与 state slot id 交互 |
-| `onecat-weights` | **L3** | `.1cw` 二进制格式、`auto_pack/{detect,mod,pack}.rs`、按家族/格式拆分的纯 Rust 流式打包器（`pack_{qwen4,dsv41,gemma4,inkling2,wna16,dflash2,dmtp,vision}*` + `gguf_pack/*`）、`PreadPool` 多线程并行加载 + 透明磁盘缓存（`cache.rs`） | 所有 Safetensors/GGUF 读取、反量化/重排、TP/PP 切分与权重去重（`--dedup-replicated`）都在这里完成，**模型运行时不直接读 HF 文件** |
+| `onecat-weights` | **L3** | `.1cw` 二进制格式、`auto_pack/{detect,mod,pack}.rs`、按家族/格式拆分的纯 Rust 流式打包器（`pack_{qwen4,dsv41,gemma4,inkling2,wna16,dflash2,dmtp,vision}*` + `gguf_pack/*`）、`PreadPool` 多线程并行加载 + 透明磁盘缓存（`cache.rs`） | 所有 Safetensors/GGUF 读取、反量化/重排、TP/PP 切分与权重去重（`--no-dedup-replicated` 可关闭）都在这里完成，**模型运行时不直接读 HF 文件** |
 | `onecat-vision` | **L3** | 纯 Rust 图像/音频解码预处理（含 WAV + Log-Mel 频谱 `audio*.rs`）+ SM70 ViT 编码器（支持 Qwen-VL / Gemma4-ViT 无限图批处理） | 零 `unsafe`；不绑定具体 HTTP 协议 |
-| `onecat-models` | **L3** | `blocks/*`（共享模型积木）+ 6 个模型家族目录（`llama_qwen`, `qwen35_dense`, `qwen4_moe`, `deepseek_v41`, `gemma4`, `inkling2`） | **零 `unsafe`**；单文件 `<= 800 LOC`；只实现 `ModelRunner` trait，不写 HTTP 或请求队列 |
+| `onecat-models` | **L3** | `blocks/*`（共享模型积木）+ 模型家族目录（`llama_qwen`, `qwen35_dense`, `qwen4_moe`, `deepseek_v41`, `gemma4`, `inkling2`, `mistral5`, `muse_glimmer`） | **零 `unsafe`**；单文件 `<= 800 LOC`；只实现 `ModelRunner` trait，不写 HTTP 或请求队列 |
 | `onecat-engine` | **L4** | `scheduler/*`（纯阶段 Continuous Batching、紧 KV 抢占防活锁、AdaptiveSpec 动态投机）、`engine/*`（单机 TP 异步重叠、动态多租户 LoRA、每序列独立 `seeds` 与 `top_k > 64` GPU 采样、Sleep/Wake）、`pp_worker/*`（多机 `PP4×TP4` 含 `token_mask`/`logit_bias`/`logprobs` 全功能对齐） | **零 `unsafe`**；**严禁出现 `if model == ...` 模型名硬编码**，仅通过 `ModelRunner` 能力方法交互 |
 | `onecat-serve` | **L5** | HTTP/SSE 服务：`openai.rs`, `anthropic.rs`, `responses.rs`, `embeddings.rs`, `lora_api.rs`（`/v1/{load,unload}_lora_adapter`）, `audio_input.rs`；`parsers/*`；`grammar/*`；`router*.rs`（KV 压力感知路由 + 热扩缩容管理 API）；`ops_middleware.rs`, `metrics.rs`, `otel.rs` | **零 `unsafe`**；统一协议、模板、思考标签与工具解析 |
 | `onecat-cli` | **L5** | 单一可执行文件 `onecat`：`doctor`（含 `ArchBackend` 插件与能力诊断）, `plan`, `pack`, `cache`, `bench`, `serve`（含 `--lora name=path`）, `router`, `rebalance-pp`, `audit-ptx`, `verify` | 所有商业默认参数（Vision ON / Tools ON / PrefixCache ON / AdaptiveSpec ON）在此声明并有单测锁定 |
@@ -113,7 +113,7 @@ flowchart TD
 | `vision_bridge.rs` | 图像嵌入注入与 MRoPE 位置偏移桥接 | 全部多模态 VLM |
 | `embed_pool.rs` | `/v1/embeddings` 隐藏态池化与 L2 归一化 | 全部模型 |
 
-### 3.2 `csrc/sm70/kernels/` 8 大能力族矩阵
+### 3.2 `csrc/{core,sm70,sm86}/kernels/` 8 大能力族矩阵
 
 | 算子族 | 已有核心实现（可直接复用） |
 |---|---|
@@ -136,13 +136,13 @@ flowchart TD
 2. **明确瓶颈证明**：有 `nsys`/微基准数据证明现有组合存在显著 DRAM 往返或 launch 开销，且新融合 Kernel 能带来可量化收益（如 `ms/round` 降低 `>= 3%`）。
 
 ### 4.2 标准 6 步开发流程（按顺序执行，一步不落）
-1. **归类选址**：放入 `csrc/sm70/kernels/<family>/<capability>.cu`（`CMakeLists.txt` 通过 `GLOB_RECURSE CONFIGURE_DEPENDS` 自动发现，**严禁建新目录**，单文件硬上限 `<= 1,500 LOC`，共享 device helper 拆到同目录 `*_common.cuh`）。
-2. **设计纯 C 描述符 ABI**：在对应 `csrc/sm70/include/onecat/ops_<family>.h` 添加：
+1. **归类选址**：放入 `csrc/{core,sm70,sm86}/kernels/<family>/<capability>.cu`（`CMakeLists.txt` 通过 `GLOB_RECURSE CONFIGURE_DEPENDS` 自动发现，**严禁建新目录**，单文件硬上限 `<= 1,500 LOC`，共享 device helper 拆到同目录 `*_common.cuh`）。
+2. **设计纯 C 描述符 ABI**：在对应 `csrc/core/include/onecat/ops_<family>.h` 添加：
    - 命名规范：`Onecat<Capability>Desc` + `OnecatStatus onecat_<capability>_<action>(...)`；**严禁出现模型名或硬编码维度前缀**（如 `qwen4_`、`dsv41_`、`inkling2_`、`k2048_` 等均会被 CI 门禁直接拒收）。
    - 头文件禁止 `#include <cuda_runtime.h>` / `<cuda_fp16.h>` / C++ 类型，设备指针统一 `const void*` / `void*` 或基本 C99 标量指针。
 3. **三处同步 ABI 布局校验**（防止 Rust ↔ C 结构体对齐静默错位）：
-   - `csrc/sm70/runtime/abi_layout.cpp`
-   - `csrc/sm70/tests/test_abi_layout.cu`
+   - `csrc/core/runtime/abi_layout.cpp`
+   - `csrc/core/tests/test_abi_layout.cu`
    - `crates/onecat-sys/src/abi_layout_tests.rs`
 4. **编写 SM70 硬件安全 Kernel**：
    - **多卡安全（铁律）**：每一个仅收 `OnecatStream` 的 C ABI 入口，必须在 launch 前加 `onecat::detail::ScopedDevice dg(onecat::detail::unwrap_stream_device(stream));`，否则 TP2/TP4 多线程会在错误 GPU 上发射核函数！
@@ -193,7 +193,7 @@ flowchart TD
 #### 阶段 3：`crates/onecat-weights`（纯 Rust 流式 `.1cw` 打包器）
 - 在 `auto_pack/detect.rs` 接入自动识别，保证用户可直接 `onecat serve --model <hf_or_gguf>` 零预处理启动；
 - 按 `<family>.rs` + `<family>_layers.rs` + `<family>_tests.rs` 模块化拆分（每文件 `<= 800 LOC`）；
-- 默认支持 `--dedup-replicated`（多卡共享 replicated 权重减少磁盘/IO）；
+- 默认对多卡重复权重去重，可用 `--no-dedup-replicated` 关闭。
 - 编写合成 Safetensors/GGUF 单元测试，覆盖 TP1/TP2/TP4 形状、dtype 与元数据断言。
 
 #### 阶段 4：`crates/onecat-models`（零 `unsafe` 模块化 Runner）
@@ -210,7 +210,7 @@ flowchart TD
 - 保证 `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1/embeddings` 与 `json_schema` 严格结构化输出全部可用。
 
 #### 阶段 6：L0–L5 真机验收（缺一不可）
-- **L0**：20/20 Hygiene + `audit-ptx --strict` + 8/8 CTest + `cargo test --workspace`；
+- **L0**：Hygiene + `audit-ptx --strict` + CTest + `cargo test --workspace`；
 - **L1（确定性）**：`MTP=0 == MTP_K` 逐字符一致、`TP=1 == TP=2 == TP=4` 一致、冷启动 vs Prefix Cache 命中一致；
 - **L2（双轨性能）**：Track A（`--no-spec-dynamic`）`C=1/2/4/8/16` 原始 `ms/round` + `8K` Prefill + `256K` INT8 KV 零 OOM；Track B（默认动态投机）真实代码并发 `C=1/4/8/16`；
 - **L3/L4（商用质量）**：GSM8K / MATH / HumanEval / C-Eval、`T=0.7` 零明显掉速、4K+ Prefix Cache 加速比、BFCL Tool、Strict JSON、Embeddings 余弦区分度、多图 Vision（VLM）；
@@ -218,18 +218,18 @@ flowchart TD
 
 ---
 
-## 6. 20 道自动化防腐门禁与日常命令
+## 6. 自动化检查与日常命令
 
-[`tools/v2/check_v2_hygiene.sh`](../../tools/v2/check_v2_hygiene.sh) 与 `onecat audit-ptx --strict` 共同守卫以下 20 道机器门禁：
+[`tools/v2/check_v2_hygiene.sh`](../../tools/v2/check_v2_hygiene.sh) 与 `onecat audit-ptx --strict` 执行下表中的检查。
 
 | # | 门禁类别 | 检查内容 |
 |---|---|---|
-| 1–2 | 纯 C / 零 Torch | `include/onecat/*.h` 100% 纯 C；`csrc/sm70/` 零 Torch/ATen/c10/Python 头文件 |
+| 1–2 | 纯 C / 零 Torch | `include/onecat/*.h` 100% 纯 C；`csrc/` 零 Torch/ATen/c10/Python 头文件 |
 | 3–5 | 零 Env / 分类学 / 精简配置 | `kernels/` 零 `getenv()`；仅允许 8 大能力族目录；`EngineConfig <= 25` 字段 |
 | 6–8 | 单一 FFI / 零 `unsafe` | 零旧 `build.py`；`extern "C"` 仅限 `onecat-sys`；`models/engine/serve/vision` 零 `unsafe` |
 | 9–11 | 反巨石文件上限 | 非 sys `.rs <= 800 LOC`；CUDA `.cu/.cuh <= 1,500 LOC`；C ABI `.h <= 800 LOC` |
-| 12–15 | 零 Python / Rust 洁癖 | `csrc/crates/tools/v2/docker/.github` 零 `.py`；`onecat-ops` 零 `too_many_arguments` 例外；`cargo fmt --check`；`cargo clippy --all-targets -- -D warnings` |
-| 16–18 | ABI 洁癖 / 零 Panic | C ABI 零模型名/形状前缀；C ABI ↔ Rust FFI 1:1 符号对齐（当前 294/294）；非测试生产代码零 `.unwrap()/.expect()` |
+| 12–15 | 零 Python / Rust 洁癖 | `csrc/`、`crates/`、`tools/v2/`、`docker/`、`.github/` 零 `.py`；`onecat-ops` 零 `too_many_arguments` 例外；`cargo fmt --check`；`cargo clippy --all-targets -- -D warnings` |
+| 16–18 | ABI 洁癖 / 零 Panic | C ABI 零模型名/形状前缀；C ABI ↔ Rust FFI 1:1 符号对齐（当前 420/420）；非测试生产代码零 `.unwrap()/.expect()` |
 | 19–21 | 零历史垃圾 / 零内网泄漏 / ELF 纯净 | 零 V1 大 PNG 与僵尸 GitHub 配置；公开源码/脚本/文档零内网主机/NAS 路径泄漏（Gate 18）；`lib1cat_sm70.so` 与 `onecat` `DT_NEEDED` 零 `libtorch`/`libpython` |
 | +PTX | SM70 硅片审计 | `onecat audit-ptx --strict`：`sms=['70']`、`max_lmem == 0B`、`fails == 0` |
 
@@ -250,7 +250,7 @@ bash tools/v2/check_v2_hygiene.sh --check-elf crates/target/release
 
 | 阶段 | 核心目标 | 关键工程交付物 | 架构红线 |
 |---|---|---|---|
-| **`v2.3` 开发版（ABI 20301）** | 单独验证算子、模型和部署 | 新增 GeGLU 量化路径、Inkling-2 TensorCore prefill、QSA/PLE 与 SConv 的 L2 状态、按请求采样和 LoRA 缓存隔离。PP 已传递掩码、偏置和 logprobs，掩码或 logprobs 走普通解码。DP 路由支持 KV 压力和热增删。音频已接入 WAV/Log-Mel 前端，尚缺模型编码器。后端查询目前仅有 SM70 实现。 | 使用 `tools/v2/nightly_v100.sh` 区分固定步长基准和在线四题验证。多机 PP、新模型全量质量矩阵与 Docker 产物需分别验收。 |
+| **`v2.3` 规划** | 单独验证算子、模型和部署 | 新增 GeGLU 量化路径、Inkling-2 TensorCore prefill、QSA/PLE 与 SConv 的 L2 状态、按请求采样和 LoRA 缓存隔离。PP 已传递掩码、偏置和 logprobs，掩码或 logprobs 走普通解码。DP 路由支持 KV 压力和热增删。音频已接入 WAV/Log-Mel 前端，尚缺模型编码器。后端覆盖情况以对应版本的发布说明为准。 | 使用 `tools/v2/nightly_v100.sh` 区分固定步长基准和在线四题验证。多机 PP、新模型全量质量矩阵与 Docker 产物需分别验收。 |
 | **`v2.4`（中期：多机 EP 与量化注册表）** | 面向大集群高吞吐部署与统一量化自校准 | 1. **跨节点 Expert Parallelism**：在 `onecat-engine/pp_worker` 补齐跨机 All-to-All EP 通信与大 MoE 路由均衡。<br/>2. **统一量化 GEMM 分发注册表**：在 `onecat-models/blocks/dense_ops.rs` 内统一管理 FP16/BF16/FP8/NVFP4/WNA16/GGUF 的 shape 选核表与离线自校准。<br/>3. **完整视频帧与实时音频流式多模态**：在 `onecat-vision` 零 `unsafe` 基础上扩展视频帧抽样与流式音频编码。 | 不做混批破坏吞吐下限；所有新策略统一进入 `SM70ExecutionPlan` |
 | **`v3.0`（长期：多 GPU 架构平台化）** | 复用 100% Rust 引擎层扩展至 SM80/SM89/SM90 | 基于已落地的 `ArchBackend` / `BackendCapabilities` 插件契约与纯 C ABI，按需挂载 `lib1cat_sm70.so`、`lib1cat_sm80.so`、`lib1cat_sm89.so`、`lib1cat_sm90.so`（FP8 TensorCore / TMA / WGMMA），保持 10 个 Rust crate 100% 复用。 | C ABI 保持向后兼容与能力族命名；各架构后端互不污染 |
 

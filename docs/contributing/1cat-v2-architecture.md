@@ -1,12 +1,12 @@
-# 1Cat-LLM v2 Architecture, Operator & Model Engineering Constitution
+# 1CatRT V2 Architecture, Operator & Model Engineering Constitution
 
-> Canonical agent & developer contract for the **1Cat-LLM v2** native inference engine (`lib1cat_<arch>.so` (`sm70` / `sm86`) + pure-Rust 2024 `onecat` binary). Legacy V1 (PyTorch/Python) is preserved read-only on `release/v1.6` and tag `v1.6.1`.
+> Canonical agent & developer contract for the **1CatRT V2** native inference engine (`lib1cat_<arch>.so` (`sm70` / `sm86`) + pure-Rust 2024 `onecat` binary). Legacy V1 (PyTorch/Python) is preserved read-only on `release/v1.6` and tag `v1.6.1`.
 >
 > For the full codebase navigation map, reusable block catalog, step-by-step onboarding playbooks, and `v2.3–v3.0` roadmap, see [`docs/design/v2-codebase-guide-and-roadmap.md`](../design/v2-codebase-guide-and-roadmap.md).
 
 ---
 
-## 1. Six-Layer Acyclic Stack (`v2.3.0` / ABI `20300` Baseline)
+## 1. Six-Layer Acyclic Stack (`v2.1.0` / ABI `20400` Baseline)
 
 ```text
 [L5] crates/onecat-cli, onecat-serve          (Single binary CLI + Prefix-Aware DP Router; OpenAI /v1/{chat/completions,
@@ -18,7 +18,7 @@
      onecat-kv, onecat-vision, onecat-models   & Cache, SGLang RadixCache + Hybrid Snapshots, SM70 Vision Tower,
        |                                       Zero-Unsafe Modular Model Recipes (default <= 800 LOC) + Shared blocks/*)
 [L2.5] crates/onecat-ops -> onecat-sys        (Safe typed GPU/Host/Pinned/P2P-LL wrappers; single-source dlopen FFI)
-       |  pure C ABI: csrc/core/include/onecat/*.h (386 symbols, ABI 20305 layout-checked structs, zero CUDA/Torch headers)
+       |  pure C ABI: csrc/core/include/onecat/*.h (420 declarations, ABI 20400 layout-checked structs, zero CUDA/Torch headers)
 [L2] csrc/{core,sm70,sm86}/kernels/{common,   (Portable core + orthogonal AOT sm_70 / sm_86 kernels across 8 families;
        gemm,attention,moe,norm_quant,ssm,      max_lmem == 0B; SM86 enforces shared <= 99 KiB)
        spec_decode,vision}
@@ -37,13 +37,13 @@ Dependencies strictly flow top-down (`L5 -> L4 -> L3 -> L2.5 -> L2/L1/L0`). Neve
 
 1. **Zero Python / PyTorch / Runtime JIT**: Zero `.py` files under `csrc/`, `crates/`, `tools/v2/`, `docker/`, `.github/`; zero `libtorch*`/`libpython*` in `readelf -d` (`DT_NEEDED`).
 2. **Capability-Family Taxonomy & Multi-Arch Orthogonality (Gate 21)**: Every kernel lives under `csrc/{core,sm70,sm86}/kernels/<family>/` (`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision`). `csrc/sm70/` must never reference SM86, `csrc/sm86/` must never include `csrc/sm70/` or Volta `m8n8k4` PTX, `csrc/core/` stays architecture-neutral, and upper Rust crates (`models/engine/serve/kv/weights/vision`) remain 100% shared without arch-specific feature branches.
-3. **Generic C ABI Naming & 1:1 FFI Parity**: Never expose model- or shape-prefixed C ABI functions under `csrc/sm70/include/onecat/` (use capability names such as `onecat_rel_paged_attention`, `onecat_sconv_*`, `onecat_moe_nvfp4_*`). Every header declaration must match `crates/onecat-sys/src/ffi.rs` 1:1.
+3. **Generic C ABI Naming & 1:1 FFI Parity**: Never expose model- or shape-prefixed C ABI functions under `csrc/core/include/onecat/` (use capability names such as `onecat_rel_paged_attention`, `onecat_sconv_*`, `onecat_moe_nvfp4_*`). Every header declaration must match `crates/onecat-sys/src/ffi.rs` 1:1.
 4. **Single-Source FFI & Zero `unsafe` in Upper Crates**: `extern "C"` lives exclusively in `crates/onecat-sys/`. `crates/onecat-ops/` wraps raw pointers into typed descriptors (zero `clippy::too_many_arguments` exemptions). `onecat-{models,engine,serve,vision}` must contain **zero `unsafe` blocks**.
 5. **Cohesive-First Anti-Monolith LOC Caps**:
    - Non-`onecat-sys` Rust files: **`<= 800 LOC` default**; genuinely cohesive core engine state machines / data structures may be explicitly allowlisted in `tools/v2/loc_allowlist.txt` (with a `// onecat-loc-exempt: <reason>` header in the first 10 lines) up to a **hard ceiling of `1,600 LOC`**. Never use exemptions for helper bags or duplicated code.
-   - CUDA `.cu` / `.cuh` files under `csrc/sm70/{kernels,comm}`: **`<= 1,500 LOC`**
-   - Public C ABI headers under `csrc/sm70/include/onecat/*.h`: **`<= 800 LOC`**
-6. **Zero Panic / Zero Env-Var Zoo**: Zero production `.unwrap()` / `.expect()` across `crates/onecat-{kv,weights,vision,plan,models,engine,serve,cli}/src/` (allowed inside `#[cfg(test)]`). Zero `getenv()` in `csrc/sm70/kernels/`. All runtime knobs flow through `onecat-plan::EngineConfig` (**`<= 25` typed fields**) into `SM70ExecutionPlan`.
+   - CUDA `.cu` / `.cuh` files under `csrc/{core,sm70,sm86}/{kernels,comm}`: **`<= 1,500 LOC`**
+   - Public C ABI headers under `csrc/core/include/onecat/*.h`: **`<= 800 LOC`**
+6. **Zero Panic / Zero Env-Var Zoo**: Zero production `.unwrap()` / `.expect()` across `crates/onecat-{kv,weights,vision,plan,models,engine,serve,cli}/src/` (allowed inside `#[cfg(test)]`). Zero `getenv()` in `csrc/{core,sm70,sm86}/kernels/`. All runtime knobs flow through `onecat-plan::EngineConfig` (**`<= 25` typed fields**) into `SM70ExecutionPlan`.
 7. **Compile-Time Silicon Hygiene**: `onecat audit-ptx --strict` (`--arch sm70` / `--arch sm86`) requires single-arch cubins, **`max_lmem == 0B`** (zero local/stack spill, even for allowlisted kernels), `regs <= 128` outside explicitly allowlisted WMMA prefill/GDN kernels, and `shared <= 99 KiB` on SM86.
 8. **Zero-Config Commercial Defaults & Dual-Track SpecDecode Benchmarking**:
    - `onecat serve` defaults to Vision ON (unlimited images), Tool Calling ON, Prefix Cache ON, Adaptive Speculative Decoding ON (`--spec-dynamic`).
@@ -56,8 +56,8 @@ Dependencies strictly flow top-down (`L5 -> L4 -> L3 -> L2.5 -> L2/L1/L0`). Neve
 
 Follow this exact order when adding or modifying an SM70 operator:
 
-1. **Reuse First**: Search `csrc/sm70/include/onecat/ops_*.h` and `csrc/sm70/kernels/<family>/` before writing a new kernel. Extend an existing capability family or descriptor rather than duplicating a GEMM/MoE/Attention path.
-2. **Pure-C Descriptor ABI**: Define a flat POD `Onecat*Desc` struct and `OnecatStatus onecat_<family>_<op>(...)` in the matching `csrc/sm70/include/onecat/ops_*.h` (no CUDA/C++/STL types in headers).
+1. **Reuse First**: Search `csrc/core/include/onecat/ops_*.h` and `csrc/{core,sm70,sm86}/kernels/<family>/` before writing a new kernel. Extend an existing capability family or descriptor rather than duplicating a GEMM/MoE/Attention path.
+2. **Pure-C Descriptor ABI**: Define a flat POD `Onecat*Desc` struct and `OnecatStatus onecat_<family>_<op>(...)` in the matching `csrc/core/include/onecat/ops_*.h` (no CUDA/C++/STL types in headers).
 3. **3-Way ABI Layout Lockstep**: Register every new/modified struct in ALL THREE places:
    - `csrc/core/runtime/abi_layout.cpp`
    - `csrc/core/tests/test_abi_layout.cu`
@@ -79,7 +79,7 @@ Follow this exact order when onboarding a new model architecture or quantization
 1. **Extend Before Forking**: Map the model onto an existing `ModelFamily` (`llama_qwen`, `qwen35_dense`, `qwen4_moe`, `deepseek_v41`, `gemma4`, `inkling2`) whenever possible. Only add a new runner module when the forward topology fundamentally differs (e.g., looped transformer, MLA, 4-stream mHC).
 2. **Reuse `crates/onecat-models/src/blocks/*`**: Never re-implement KV arenas (`PagedKvArena`), step staging (`StepDeviceStaging`), LM heads (`UnifiedLmHead`), GDN/state pools (`GdnPool`), speculative engines (`DFlash2`, `SpecDriver`), vision bridges (`VisionBridge`), or CUDA graph runners (`GraphRunner`).
 3. **Audit Full `config.json` & Quant Metadata Up Front**: Inspect raw `config.json`, `hf_quant_config.json`, and `model.safetensors.index.json` for non-obvious features before coding: loop configs, `local_layer_ids` SWA masks, mixed per-layer quant (`NVFP4` + `MXFP8`), `unpadded_vocab_size`, logit/SwiGLU softcaps, dynamic convolutions, and special reasoning/tool tags.
-4. **Pure-Rust Streaming `.1cw` Packer (`onecat-weights`)**: Wire detection in `auto_pack/detect.rs`, implement streaming TP/PP sharding with `--dedup-replicated` support, skip unused embedded MTP when `--dflash2-dir` is passed, and add synthetic unit tests covering TP1/TP2/TP4 shapes & dtypes.
+4. **Pure-Rust Streaming `.1cw` Packer (`onecat-weights`)**: Wire detection in `auto_pack/detect.rs`, implement streaming TP/PP sharding with default deduplication and `--no-dedup-replicated` opt-out, skip unused embedded MTP when `--dflash2-dir` is passed, and add synthetic unit tests covering TP1/TP2/TP4 shapes & dtypes.
 5. **Tight-VRAM & SpecDecode Safety (`onecat-models`)**:
    - Share a single VRAM budget when main + draft KV arenas coexist; auto-step `mtp_max_batch` on tight VRAM (16 GB V100) rather than leaving starvation KV pools.
    - Gate draft loading strictly on `plan.mtp_steps > 0`.
@@ -87,7 +87,7 @@ Follow this exact order when onboarding a new model architecture or quantization
    - Keep model files `<= 800 LOC` by default by splitting `weights.rs`, `forward.rs`, `moe.rs`, `mtp_round.rs`, etc. (only cohesive core state machines qualify for `tools/v2/loc_allowlist.txt` up to `1,600 LOC`).
 6. **Serving Parity (`onecat-serve`)**: Wire chat template, reasoning parser (strip tags cleanly even when `enable_thinking=false`), tool parser, and embeddings without adding model-name hacks inside `onecat-engine`.
 7. **Hardware Sign-Off Gate (L0–L4)**:
-   - L0: 20/20 `check_v2_hygiene.sh`, `audit-ptx --strict`, `ctest`, `cargo test --workspace`.
+   - L0: `check_v2_hygiene.sh`, `audit-ptx --strict`, `ctest`, `cargo test --workspace`.
    - L1/L2: Bit-exact greedy parity (`MTP=0 == MTP_K`, `TP=1 == TP=2 == TP=4`), Track A `C=1/2/4/8/16`, `8K` & `256K` INT8 KV, Track B real coding.
    - L3/L4: GSM8K/MATH/HumanEval/C-Eval, `T=0.7` retention, 4K+ Prefix Cache speedup, BFCL Tools, Strict JSON, Embeddings, and unlimited-image Vision (for VLMs).
 
@@ -96,7 +96,7 @@ Follow this exact order when onboarding a new model architecture or quantization
 ## 5. Standard Verification Commands (SM70 V100 Host)
 
 ```bash
-# 1. SM70 CUDA build & 8/8 CTests (ABI layout, comm, GEMM/MoE, attn/SSM, vision, WNA16, GGUF)
+# 1. SM70 CUDA build & CTests (ABI layout, comm, GEMM/MoE, attn/SSM, vision, WNA16, GGUF)
 cmake --build /path/to/sm70-build -j 16
 ctest --test-dir /path/to/sm70-build --output-on-failure
 
@@ -106,7 +106,7 @@ ctest --test-dir /path/to/sm70-build --output-on-failure
 (cd crates && cargo test --workspace)
 (cd crates && cargo build --release --bin onecat)
 
-# 3. Compile-time SM70 PTX spill audit (lmem == 0B) & 20/20 hygiene gate
+# 3. Compile-time SM70 PTX spill audit (lmem == 0B) & hygiene gate
 onecat audit-ptx --strict /path/to/sm70-build/lib1cat_sm70.so
 bash tools/v2/check_v2_hygiene.sh --all --strict-fmt . /path/to/sm70-build
 

@@ -21,7 +21,7 @@
    - Strictly acyclic 6-layer stack (`L5 -> L4 -> L3 -> L2.5 -> L2/L1/L0`).
    - `EngineConfig <= 25` typed fields (zero env-var zoo); unified `--hicache-gb` CPU RAM budget.
    - Zero `ModelFamily::` branching in `onecat-engine`; zero `unsafe` in `onecat-{kv,plan,models,engine,serve}`.
-   - Generic capability-family C ABI (`onecat_tiered_kv_*`), 3-way ABI lockstep (`ABI 20305`), `max_lmem == 0B`.
+   - Generic capability-family C ABI (`onecat_tiered_kv_*`), 3-way ABI lockstep (`ABI 20400`), `max_lmem == 0B`.
 
 ---
 
@@ -63,8 +63,8 @@ A single pinned Host RAM budget (`--hicache-gb`) serves both evicted prefixes/se
 
 | Layer | Module / File | Role |
 |---|---|---|
-| **L2** | `csrc/sm70/kernels/attention/tiered_kv.cu` + `include/onecat/ops_attention_tiered_kv.h` | 4-codec `pack_blocks`/`unpack_blocks`, 4-way O(1)-epoch `resolve_hot`, `prepare_write_slots`, and `flush_write_slots` (`max_lmem == 0B`, CUDA-Graph safe, Main/Lane partition aware). |
-| **L2.5** | `crates/onecat-sys/src/ffi.rs` + `abi_layout_tests.rs`, `crates/onecat-ops/src/attention.rs` | ABI `20305` 3-way layout-verified descriptors and safe Rust wrappers. |
+| **L2** | `csrc/core/kernels/attention/tiered_kv.cu` + `csrc/core/include/onecat/ops_attention_tiered_kv.h` | 4-codec `pack_blocks`/`unpack_blocks`, 4-way O(1)-epoch `resolve_read`, `prepare_writes`, and `flush_writes` (`max_lmem == 0B`, CUDA-Graph safe, Main/Lane partition aware). |
+| **L2.5** | `crates/onecat-sys/src/ffi.rs` + `abi_layout_tests.rs`, `crates/onecat-ops/src/attention.rs` | ABI `20400` 3-way layout-verified descriptors and safe Rust wrappers. |
 | **L3 Plan & KV** | `crates/onecat-plan/src/host_kv_budget.rs`, `crates/onecat-kv/src/{block_pool.rs,hicache.rs,backing.rs}` | Generic 4-codec Host KV capacity planner, 3-state block tracking with monotonic `u64` generations, and `KvBackingStore` trait. |
 | **L3 Models** | `crates/onecat-models/src/blocks/{kv_arena.rs,tiered_kv.rs}` + thin model glue (`qwen4_moe/tiered_kv.rs`) | Batched `page_first` `PagedKvArena` DMA for all 7 families + `TieredKvBacking` shared block for sparse active Host KV + DFlash2 TQ4-NC INT8 draft codec fix. |
 | **L4 Engine** | `crates/onecat-engine/src/engine/host_kv_slab.rs` | NUMA-local, replica-deduplicated `RankHostKvSlab` with batched `page_first` evict/prefetch and zero `ModelFamily::` branching. |

@@ -1,6 +1,6 @@
-# 1Cat-vLLM 2.3.0 Documentation
+# 1CatRT 2.1.0 Documentation
 
-**1Cat-vLLM V2** is a pure-Rust 2024 + zero-PyTorch AOT CUDA 12.8 inference engine engineered specifically for **NVIDIA Tesla V100 (SM70)**. It pairs a single native executable (`onecat`) with an AOT-compiled SM70 kernel library (`lib1cat_sm70.so`, ABI `20300`).
+**1CatRT** pairs the Rust 2024 `onecat` executable with a precompiled CUDA 12.8 backend for V100 (`lib1cat_sm70.so`) or RTX 3090 (`lib1cat_sm86.so`). Both use C ABI `20400`.
 
 > Legacy Python/PyTorch V1 (`v1.6.1`) is archived read-only on branch `release/v1.6` and tag `v1.6.1`.
 
@@ -10,7 +10,7 @@
 - [MiniMax-H3-Image INT8 and NVFP4](h3-image.md) covers the native text-to-image CLI, weight checks and two- or four-GPU execution.
 - **[README (English)](../README.md)** · **[中文 README](../README.zh-CN.md)** — Quick start, capabilities, verification status matrix, and packaging.
 - **[SM70 (Tesla V100) Deployment Guide](sm70_deployment_guide.md)** — Production serving with `onecat`, Docker, multi-node `PP4×TP4`, Engram/DSpark sidecars, and 1Cat Studio integration.
-- **[Release Notes (2.3.0)](../RELEASE.md)** — What's new in 2.3.0, migration from V1 (`v1.6.1`), upgrade, and rollback procedures.
+- **[Release Notes (2.1.0)](../RELEASE.md)** — Features, verification results and installation instructions for this release.
 - **[Security Policy](../SECURITY.md)** — Private vulnerability reporting, V2 threat model, and API/media hardening.
 
 ### Contributors & Kernel/Model Engineers
