@@ -11,6 +11,7 @@ and tested in isolation. No experimental GPU library was installed.
 
 | Question | Finding | Disposition |
 |---|---|---|
+| Do the tested DFlash2 modes agree with plain decoding? | All 403 IDs and 41808 committed decode row hashes matched per mode | Keep the repaired verifier in the P12 branch |
 | Does Responses report the committed reasoning budget? | 7/7 cases after the fix, 0/7 before | Keep the API fix |
 | Does #2204 always help on TP2? | Four mixed passes cost about 50–56 ms each and one changed the values selected on page reuse | Test `ONECAT_PARTS_MIN=1537` on TP2 with the baseline library |
 | Does the tile library make reuse deterministic? | 18/18 paired hits with 71–255 new rows matched, but one of six direct repeats changed IDs and TTFT rose 31.56% at 70 rows | Research only |
@@ -371,7 +372,8 @@ its pair. With reference 3 missing, the first draft sent B1, B2 and A3.
 The corrected client stopped that pair before A3. It also rejected a
 missing reference hit count before A3. All 27 offline checks behaved
 as expected, including exact replays of the four live arms above. The
-last ordering change was checked offline in `build/p12diag/p0/checkref/`.
+last ordering change was checked offline in `build/p12diag/p0/checkref/`
+and [on the final executable](#final-protocol-check).
 
 ## C · Fixed K and dynamic performance
 
@@ -775,3 +777,28 @@ cargo test --manifest-path crates/Cargo.toml --workspace --locked --no-fail-fast
 
 These tests cover the Rust workspace. GPU results above came from
 separate runs with the two V100s visible.
+
+### Final protocol check
+
+Commit `e5eb663a61` had taken `openai.rs` from 799 to 804 lines. In
+`d9269ab54e` the shared JSON finalizer clears stale phase offsets when
+it strips a fence or surrounding whitespace from validated non-strict
+JSON. This removes duplicate Chat and Responses logic and brings
+`openai.rs` back to 800 lines. The numeric precision test failed without
+the clear and passed with it. Unchanged and malformed inputs retained
+their phases. No limit or allowlist changed.
+
+The final workspace run repeated **1396 passed, 0 failed, 22 ignored**.
+The strict hygiene gate, format, Clippy, ShellCheck and ELF checks passed.
+The baseline PTX audit found 2715 kernels, zero failures and 0 B of local
+memory. Under `build/p12diag/p0/`, use `phaseclean/hygiene.log` for the
+final gate and `finalgate/ptx.log` for the unchanged baseline library.
+
+After correcting the repository path in the launch script, executable
+`7911e62ffcc365be` with library `353f5e1c08f2` matched all 14 normalized
+results from `9ff69dcb63f17878`, including 14 budget checks, 12 exact
+answers or actions and two expected truncations. Four fresh servers
+reproduced the [48-hit check](#reproduce-the-48-hit-case) with the final
+client. Probabilities differed at token 2 by default and matched at 1537.
+See `build/p12diag/p0/phasehttp/` for these short reruns. The long-context
+numbers above remain measurements of `9ff69dcb63f17878`.
