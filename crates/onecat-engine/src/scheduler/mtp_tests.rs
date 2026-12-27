@@ -739,3 +739,7 @@ fn sjf_short_request_fast_lane_and_tight_lpm_wait_and_queue_telemetry() {
     assert!(sched.last_queue_wait_ms() >= 0.0 && sched.last_queue_wait_ms().is_finite());
     assert!(sched.avg_queue_wait_ms() >= 0.0 && sched.avg_queue_wait_ms().is_finite());
 }
+
+#[cfg(test)]
+#[path = "mtp_page_boundary_tests.rs"]
+mod mtp_page_boundary_tests;
