@@ -6,6 +6,40 @@ use super::*;
 use crate::parsers::ParserFamily;
 
 #[test]
+fn implicit_close_never_emits_reasoning_as_answer() {
+    for (family, end) in [
+        (ParserFamily::Qwen, "</think>"),
+        (ParserFamily::Mistral5, "[/THINK]"),
+    ] {
+        let input = format!("草稿{end}\nfinal");
+        for chunks in [
+            vec![input.clone()],
+            input.chars().map(|ch| ch.to_string()).collect(),
+        ] {
+            let parser = OutputStreamParser::new(family, false, true, false);
+            let mut driver =
+                ResponsesStreamDriver::new("resp".into(), "model".into(), 1, 8, parser);
+            let mut answer = String::new();
+            for chunk in chunks {
+                for (event, data) in driver.push_token(&chunk, None, 8, 1) {
+                    if event == "response.output_text.delta" {
+                        let v: Value = serde_json::from_str(&data).unwrap();
+                        answer.push_str(v["delta"].as_str().unwrap());
+                    }
+                }
+            }
+            assert_eq!(answer, "final");
+            let done = driver.push_token("", Some(FinishReason::Stop), 8, 4);
+            let v: Value = serde_json::from_str(&done.last().unwrap().1).unwrap();
+            let resp = &v["response"];
+            assert_eq!(resp["output_text"], "final");
+            assert_eq!(resp["output"][0]["content"][0]["text"], "草稿");
+            assert_eq!(resp["output"][0]["type"], "reasoning");
+        }
+    }
+}
+
+#[test]
 fn opening_events_include_the_same_response_metadata() {
     let parser = OutputStreamParser::new(ParserFamily::Qwen, false, false, false);
     let mut driver = ResponsesStreamDriver::new(

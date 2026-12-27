@@ -276,6 +276,12 @@ impl OutputStreamParser {
         }
     }
 
+    pub(crate) fn with_responses_reasoning(mut self) -> Self {
+        self.reasoning
+            .detect_implicit_close(self.tools.start_markers());
+        self
+    }
+
     /// Buffers tool-call deltas until `ToolComplete` with valid JSON arguments (used by
     /// non-streaming endpoints so truncated/malformed calls are discarded atomically).
     pub fn with_buffered_tool_calls(mut self) -> Self {

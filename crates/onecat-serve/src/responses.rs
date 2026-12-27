@@ -44,8 +44,7 @@ use crate::openai::{
 use crate::openai_types::{StopParam, inject_constraint_instruction, openai_error};
 use crate::otel::ActiveRequestSpan;
 use crate::parsers::{
-    OutputStreamParser, ParsedOutput, ParserFamily, ReasoningStyle, ToolParamSchemaIndex,
-    collect_parsed_events,
+    OutputStreamParser, ParsedOutput, ToolParamSchemaIndex, collect_parsed_events,
 };
 use crate::responses_stream::stream_responses_sse;
 use crate::sampling_defaults::hash_session_key;
@@ -239,7 +238,9 @@ fn build_responses_body_with_incomplete(
         }));
     }
     if !parsed.content.is_empty()
-        || (parsed.tool_calls.is_empty() && stop_incomplete_reason.is_none())
+        || (parsed.tool_calls.is_empty()
+            && stop_incomplete_reason.is_none()
+            && !(truncated && parsed.reasoning.is_some()))
     {
         output.push(json!({
             "id": format!("msg_{}", &Uuid::new_v4().simple().to_string()[..16]),
@@ -625,19 +626,14 @@ pub async fn responses_handler(
         completion_tokens,
         cached_tokens,
     } = collected;
-    let effective_implicit = resolve_responses_implicit_thinking(
-        parser_family,
-        implicit_thinking,
-        parse_reasoning,
-        &full_text,
-    );
     let mut parser = OutputStreamParser::with_tool_schemas(
         parser_family,
-        effective_implicit,
+        implicit_thinking,
         parse_reasoning,
         parse_tools,
         tool_schemas,
     )
+    .with_responses_reasoning()
     .with_buffered_tool_calls();
     let mut events = parser.push(&full_text);
     events.extend(parser.finish_with_stop(finish, matched_stop.as_deref()));
@@ -731,25 +727,6 @@ use crate::progress_timeout::{CollectedResponse, collect_responses_nonstream_wit
 use onecat_engine::GenerationHandle;
 #[cfg(test)]
 use std::time::Duration;
-
-pub(crate) fn resolve_responses_implicit_thinking(
-    family: ParserFamily,
-    implicit_thinking: bool,
-    parse_reasoning: bool,
-    text: &str,
-) -> bool {
-    implicit_thinking
-        || (parse_reasoning
-            && match family.reasoning_style() {
-                ReasoningStyle::ThinkTag { .. } => {
-                    !text.contains("<think>") && text.contains("</think>")
-                }
-                ReasoningStyle::MistralThink => {
-                    !text.contains("[THINK]") && text.contains("[/THINK]")
-                }
-                _ => false,
-            })
-}
 
 #[cfg(test)]
 #[path = "responses_tests.rs"]

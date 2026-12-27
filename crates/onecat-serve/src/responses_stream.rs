@@ -89,7 +89,7 @@ impl ResponsesStreamDriver {
             model,
             created_at,
             store: true,
-            parser,
+            parser: parser.with_responses_reasoning(),
             seq: 0,
             next_output_index: 0,
             active: ActiveResponseItem::None,

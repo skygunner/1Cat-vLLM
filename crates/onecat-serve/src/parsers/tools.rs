@@ -114,6 +114,15 @@ enum ParserInner {
 }
 
 impl ToolCallStreamParser {
+    pub(super) fn start_markers(&self) -> &'static [&'static str] {
+        match &self.inner {
+            ParserInner::DsmlOrHermes(_) => &["<tool_call>", "<｜DSML｜"],
+            ParserInner::HermesQwen(_) | ParserInner::Glm(_) => &["<tool_call>"],
+            ParserInner::Mistral(_) => &["[TOOL_CALLS]"],
+            _ => &[],
+        }
+    }
+
     pub fn new(kind: ToolParserKind) -> Self {
         Self::with_tool_schemas(kind, None)
     }

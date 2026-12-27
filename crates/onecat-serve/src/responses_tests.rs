@@ -251,6 +251,7 @@ fn test_rsi0015_incomplete_message_status_sync_and_sse_on_budget_and_timeout() {
         6,
     );
     let think_only_val = serde_json::to_value(&think_only_body).unwrap();
+    assert_eq!(think_only_val["output"].as_array().unwrap().len(), 1);
     assert_eq!(think_only_val["output"][0]["type"], "reasoning");
     assert_eq!(think_only_val["output"][0]["status"], "incomplete");
 
@@ -678,33 +679,20 @@ async fn test_rsi0011_responses_nonstream_eof_503_stop_ok_and_client_cancel() {
 
 #[test]
 fn test_responses_mistral5_implicit_close_reasoning_fallback() {
-    // Implicit-close fallback activates for Mistral 5 when `[/THINK]` appears without `[THINK]`.
-    assert!(resolve_responses_implicit_thinking(
-        ParserFamily::Mistral5,
-        false,
-        true,
-        "step 1: compute[/THINK]\nFinal answer: 42"
-    ));
-    assert!(!resolve_responses_implicit_thinking(
-        ParserFamily::Mistral5,
-        false,
-        true,
-        "[THINK]step 1[/THINK]\nFinal answer: 42"
-    ));
-    assert!(!resolve_responses_implicit_thinking(
-        ParserFamily::Mistral5,
-        false,
-        false,
-        "step 1[/THINK]\nFinal answer: 42"
-    ));
-    // Verify end-to-end non-streaming Responses parsing separates reasoning and content.
     let full_text = "step 1: compute[/THINK]\nFinal answer: 42";
-    let eff = resolve_responses_implicit_thinking(ParserFamily::Mistral5, false, true, full_text);
-    let mut parser =
-        OutputStreamParser::with_tool_schemas(ParserFamily::Mistral5, eff, true, true, None);
-    let mut events = parser.push(full_text);
-    events.extend(parser.finish_with_stop(FinishReason::Stop, None));
-    let parsed = collect_parsed_events(ParserFamily::Mistral5, events);
+    let parse = |text: &str, enabled| {
+        let mut parser = OutputStreamParser::new(ParserFamily::Mistral5, false, enabled, true)
+            .with_responses_reasoning();
+        let mut events = parser.push(text);
+        events.extend(parser.finish_with_stop(FinishReason::Stop, None));
+        collect_parsed_events(ParserFamily::Mistral5, events)
+    };
+    assert_eq!(parse(full_text, false).content, full_text);
+    assert_eq!(parse("plain text", true).content, "plain text");
+    let explicit = parse(&format!("[THINK]{full_text}"), true);
+    let parsed = parse(full_text, true);
+    assert_eq!(explicit.reasoning, parsed.reasoning);
+    assert_eq!(explicit.content, parsed.content);
     assert_eq!(parsed.reasoning.as_deref(), Some("step 1: compute"));
     assert_eq!(parsed.content, "Final answer: 42");
     let body = build_responses_body(

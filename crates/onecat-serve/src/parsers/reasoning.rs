@@ -52,6 +52,8 @@ pub enum ReasoningStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
+    /// Responses can start with unmarked reasoning. SSE cannot retract emitted text.
+    DetectImplicit(&'static [&'static str]),
     Before {
         at_start: bool,
     },
@@ -163,6 +165,17 @@ impl ReasoningStreamParser {
         }
     }
 
+    pub(super) fn detect_implicit_close(&mut self, tools: &'static [&'static str]) {
+        if matches!(self.state, State::Before { at_start: true })
+            && matches!(
+                self.style,
+                ReasoningStyle::ThinkTag { .. } | ReasoningStyle::MistralThink
+            )
+        {
+            self.state = State::DetectImplicit(tools);
+        }
+    }
+
     /// Feeds the next text delta from the engine and returns zero or more
     /// cleanly separated `Reasoning` / `Content` chunks.
     pub fn push(&mut self, delta: &str) -> Vec<ReasoningDelta> {
@@ -182,6 +195,31 @@ impl ReasoningStreamParser {
 
         loop {
             match self.state {
+                State::DetectImplicit(tools) => {
+                    let markers = self
+                        .start_tags()
+                        .iter()
+                        .chain(self.end_tags(false))
+                        .chain(tools);
+                    // Only rescan a possible split marker. Untagged text stays pending until EOF.
+                    let overlap = markers.clone().map(|tag| tag.len() - 1).max().unwrap_or(0);
+                    let start = (self.buf.len() - delta.len()).saturating_sub(overlap);
+                    let tail = &self.buf[self.buf.floor_char_boundary(start)..];
+                    let Some((_, first)) = markers
+                        .filter_map(|&tag| tail.find(tag).map(|pos| (pos, tag)))
+                        .min_by_key(|(pos, _)| *pos)
+                    else {
+                        break;
+                    };
+                    self.state = if self.end_tags(false).contains(&first) {
+                        State::Inside {
+                            at_think_start: true,
+                            implicit: true,
+                        }
+                    } else {
+                        State::Before { at_start: true }
+                    };
+                }
                 State::Before { at_start } => {
                     if !self.step_before_think(at_start, &mut out) {
                         break;
@@ -232,7 +270,7 @@ impl ReasoningStreamParser {
                     vec![ReasoningDelta::Content(combined)]
                 }
             }
-            State::Before { .. } | State::After { .. } => {
+            State::DetectImplicit(_) | State::Before { .. } | State::After { .. } => {
                 if rem.is_empty() {
                     Vec::new()
                 } else {
