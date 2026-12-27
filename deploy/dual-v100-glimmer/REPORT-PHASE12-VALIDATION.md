@@ -271,3 +271,77 @@ The second command returned `BCHECK PASS` (checker SHA-256 prefix
 byte. Elsewhere KV agreement is based on FNV-64 checksums. End-of-request
 speculative tails beyond the last committed row have no subsequent read
 to check. These data bound the claim to this history, build and hardware.
+
+### Why the same hit count can give different probabilities
+
+For the [two-part control](REPORT-PHASE12-ACCEPTANCE.md#how-two-part-prefill-changes-the-arithmetic),
+start from the requests made by `test-prefix-parity.sh reference` with
+profile `wide`. Use B1 and B2 as warmups. Submit B3 next, or first submit
+A3 shortened from 900 to 324 repeated words, leaving everything else
+unchanged. Both B3 calls report 48 hits out of 1231. Both return 128
+identical IDs. Their first probability difference is at **token 2** on
+the baseline library. The group library reproduces this with dynamic K,
+fixed K=7 and speculation off. This is distinct from the earlier tie at
+token 175.
+
+Trace the stock CUDA library with diagnostic executable `300d644cb9ae`
+and dynamic K. Read packed K, V and scales through each layer's current
+block table. Sample once after prefill (including the two-part path) and
+once just before the first decode forward. Require both ranks, 13 global
+and 39 sliding layers per rank, 1231 positions, 264 bytes per row and
+valid slot tables. The two B responses reproduced their respective
+uninstrumented IDs and probability objects. Each comparison covers
+128024 rows, or 33798336 bytes.
+
+| B snapshots | Global rows different | Sliding rows different | Bytes different |
+|---|---:|---:|---:|
+| After prefill, across histories | 0 | 0 | 0 |
+| Without A, after prefill to first decode | 0 | 0 | 0 |
+| With A, after prefill to first decode | 11232 | 0 | 1331180 |
+| Before first decode, across histories | 11232 | 0 | 1331180 |
+
+A and B share 493 tokens, or 30 complete 16-token blocks. Three of
+these blocks were already in the 48-token hit. On each rank the global
+page table changed exactly the remaining **27 blocks** (positions
+48–479). The first changed logical block moved from physical page 139
+to 107. All 432 × 13 × 2 changed rows matched the bytes of A at the
+same position, rank and layer. No partial shared block changed. The
+sliding-window page table stayed unchanged within each B request.
+
+`PagedKvPool::commit_new_keys` in `crates/onecat-kv/src/block_pool.rs`
+replaces duplicate, complete blocks with the copies already resident
+in the radix tree. The RSI-0012 test in `block_pool_tests.rs` requires
+this behavior and immediate release of duplicate blocks. Prefill can
+therefore compute the first token using one set of rounded values,
+then decode can consume an earlier computation of the same prefix.
+A hit count measures reuse at admission and misses this later change.
+The trace supports an effect of numerical history. It found no wrong
+logical positions, unrelated data or speculative writes in these rows.
+We kept the ownership rules intact.
+
+The initial checker incorrectly required probabilities from the one-token
+A request and stopped during its cross-position search. The corrected
+checker retained all B requirements, indexed both ranks and validated the
+existing captures without rerunning inference. From the checkout root
+run `node build/p12diag/p0/remap/analyze.js` with the local captures.
+The final report in `build/p12diag/remap.analysis.txt` ends with
+`VALIDATION_OK`. The original driver log still records the failed analysis.
+
+### Remove the additional shared blocks
+
+Change one byte in the synthetic A system label, from
+`p12pair-3-314187` to `p12pair-7-314187`. Keep both warmups and B
+byte-identical. Confirm offline that the common prefix shrinks from
+493 to 50, leaving just the three complete blocks already counted by
+the hit. A still has 576 tokens and B still has 1231. Each hits 48.
+
+With the same traced executable, baseline library and dynamic K, the
+slot hashes for the 1231 visible positions were unchanged between
+prefill and first decode on both ranks for both kinds of attention.
+Compare all 104 files at each stage. The number of different KV bytes
+fell from 1331180 to **zero**, both within the new B and against the
+no-A history. The 128 IDs, full probability objects, finish reason
+and 126 proposed / 110 accepted draft tokens also matched the no-A
+control. This separates overlap in the cached prefix from the mere
+presence of an earlier request. The local checker is
+`node build/p12diag/p0/lcp/check.js`.
