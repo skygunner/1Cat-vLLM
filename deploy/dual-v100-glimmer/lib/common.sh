@@ -20,7 +20,7 @@ fi
 : "${DEFAULT_THINKING_BUDGET:=8192}"
 CLIENT_HOST=$SERVE_HOST
 if [[ $CLIENT_HOST == 0.0.0.0 ]]; then CLIENT_HOST=127.0.0.1; fi
-: "${SERVE_PORT:=18000}"
+: "${SERVE_PORT:=8080}"
 : "${SERVED_NAME:=muse-glimmer-1.5-30b}"
 if [[ -z "${ONECAT_REPO_ROOT:-}" ]]; then
   ONECAT_REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"

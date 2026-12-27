@@ -112,5 +112,5 @@ bash tools/v2/check_v2_hygiene.sh --all --strict-fmt . /path/to/sm70-build
 
 # 4. Live Track A benchmark & Golden Matrix verification
 onecat bench --model <pack_or_hf> --tp 4 --concurrency 1 --no-spec-dynamic
-onecat verify --base-url http://127.0.0.1:18000 --model <name>
+onecat verify --base-url http://127.0.0.1:8080 --model <name>
 ```

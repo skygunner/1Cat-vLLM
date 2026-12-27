@@ -179,7 +179,8 @@ Stop the managed background service with `bash deploy/dual-v100-glimmer/stop-ser
 
 All profiles read `SERVE_HOST`, `SERVE_PORT` and `ONECAT_API_KEY` from
 the Git-ignored `config.env` next to the launcher. Keep it mode 0600.
-The template defaults to loopback on port 18000. To accept IPv4 network
+The template defaults to loopback on port 8080. The launcher checks the
+port before loading the model. To accept IPv4 network
 clients set `SERVE_HOST=0.0.0.0` and supply a private `ONECAT_API_KEY`.
 Restart after edits. Stop the old service before changing its address.
 The launcher refuses a network bind without a key or a binary that

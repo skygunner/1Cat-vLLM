@@ -29,7 +29,7 @@ body:
       label: Command & Model Details
       description: Exact `onecat` command, model checkpoint/quantization format (HF Safetensors / GGUF / `.1cw`), TP/PP topology, and drafter options.
       placeholder: |
-        onecat serve --model /path/to/model --tp 4 --mtp-steps 4 --port 18000
+        onecat serve --model /path/to/model --tp 4 --mtp-steps 4 --port 8080
       render: bash
     validations:
       required: true

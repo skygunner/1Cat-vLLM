@@ -489,7 +489,7 @@ pub(crate) enum Commands {
         devices: Vec<i32>,
         #[arg(long, default_value = "0.0.0.0")]
         host: String,
-        #[arg(long, default_value_t = 18000)]
+        #[arg(long, default_value_t = onecat_engine::DEFAULT_HTTP_PORT)]
         port: u16,
         /// Maximum context length (default: auto-resolved from model config capped by KV VRAM).
         #[arg(long)]
@@ -560,7 +560,7 @@ pub(crate) enum Commands {
         /// Preload one or more LoRA adapters at startup (`NAME=PATH`, repeatable).
         #[arg(long = "lora", value_name = "NAME=PATH")]
         lora: Vec<String>,
-        /// Comma-separated Prefill cluster URLs for `--pd-role decode` (e.g. http://127.0.0.1:18000).
+        /// Comma-separated Prefill cluster URLs for `--pd-role decode` (e.g. http://127.0.0.1:8080).
         #[arg(long, value_delimiter = ',')]
         pd_prefill: Vec<String>,
         /// Minimum prompt tokens to offload to remote Prefill in `--pd-role decode` mode (default: 0 = all).
@@ -572,7 +572,7 @@ pub(crate) enum Commands {
 
     /// Launch SGLang-style Prefix-Aware DP or Disaggregated PD Load Balancer (`--workers` or `--prefill` + `--decode`).
     Router {
-        /// Comma-separated list of colocated DP worker base URLs (e.g. http://10.10.3.11:18000,http://10.10.3.12:18000).
+        /// Comma-separated list of colocated DP worker base URLs (e.g. http://10.10.3.11:8080,http://10.10.3.12:8080).
         #[arg(long, value_delimiter = ',', required_unless_present_any = ["prefill", "decode"])]
         workers: Vec<String>,
         /// Comma-separated list of Prefill cluster base URLs for disaggregated PD routing.
@@ -583,7 +583,7 @@ pub(crate) enum Commands {
         decode: Vec<String>,
         #[arg(long, default_value = "0.0.0.0")]
         host: String,
-        #[arg(long, default_value_t = 18000)]
+        #[arg(long, default_value_t = onecat_engine::DEFAULT_HTTP_PORT)]
         port: u16,
         /// Optional Bearer / x-api-key authentication secret.
         #[arg(long)]

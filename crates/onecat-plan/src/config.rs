@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use onecat_ops::OnecatKvCodec;
 use serde::{Deserialize, Serialize};
 
+pub const DEFAULT_HTTP_PORT: u16 = 8080;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KvCodecKind {
@@ -132,7 +134,7 @@ impl Default for EngineConfig {
             enable_prefix_cache: true,
             min_sm_clock_mhz: 1200,
             host: "0.0.0.0".to_string(),
-            port: 18000,
+            port: DEFAULT_HTTP_PORT,
             loader_threads: 2,
             repack_qpn2_on_load: true,
             mtp_steps: 4,

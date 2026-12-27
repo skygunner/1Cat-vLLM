@@ -103,7 +103,7 @@ onecat doctor
 MODEL=/models/Qwen4-35B-A3B-NVFP4
 args=(--model "$MODEL" --tp 4 --kv-codec int8 --mtp-steps 4 --max-concurrency 2)
 onecat plan "${args[@]}" &&
-onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 18000
+onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 8080
 ```
 
 **4 × 32 GB or 4 × 16 GB · Use DFlash2** with the [draft checkpoint](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2). Choose one of the two launch configurations.
@@ -113,7 +113,7 @@ MODEL=/models/Qwen4-35B-A3B-NVFP4
 DRAFT=/models/Qwen4-35B-A3B-DFlash2
 args=(--model "$MODEL" --tp 4 --kv-codec int8 --dflash2-dir "$DRAFT")
 onecat plan "${args[@]}" &&
-onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 18000
+onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 8080
 ```
 
 ### Send a message
@@ -121,8 +121,8 @@ onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 18000
 Open a second terminal on the same host. When the readiness endpoint returns `"ready": true`, send a request to the OpenAI-compatible endpoint.
 
 ```bash
-curl -fsS http://127.0.0.1:18000/ready &&
-curl -fsS http://127.0.0.1:18000/v1/chat/completions \
+curl -fsS http://127.0.0.1:8080/ready &&
+curl -fsS http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "qwen",
@@ -138,11 +138,11 @@ curl -fsS http://127.0.0.1:18000/v1/chat/completions \
 
 For a user install, replace `sudo bash -s -- --version 2.1.0` with `bash -s -- --version 2.1.0 --user` and add `~/.local/bin` to `PATH`. Use `--thin` only with a CUDA 12 runtime already installed. Install the downloaded Ubuntu package with `sudo apt install ./1catrt_2.1.0_amd64.deb`.
 
-**Docker** · Run from the v2.1.0 source root.
+**Docker** · Build from the `v2.1.0` source root. That tag listens on port 18000 in the container. For a build from `dev`, use `127.0.0.1:8080:8080`.
 
 ```bash
 docker build -f docker/Dockerfile.v2 -t 1catrt:2.1.0 .
-docker run --gpus all --ipc=host -p 127.0.0.1:18000:18000 \
+docker run --gpus all --ipc=host -p 127.0.0.1:8080:18000 \
   -v /models:/models:ro -v ~/.cache/1cat:/var/cache/onecat \
   1catrt:2.1.0 serve --model /models/Qwen4-35B-A3B-NVFP4 --tp 4 --kv-codec int8
 ```
@@ -165,7 +165,7 @@ onecat doctor
 
 </details>
 
-OpenAI Chat Completions, Responses and Anthropic Messages all stream tool arguments incrementally. Connect Claude Code, Cursor or Open WebUI through the gateway. The OpenAI-compatible base URL is `http://127.0.0.1:18000/v1` and Prometheus metrics are at `/metrics`. The gateway also supports MCP and dynamic LoRA.
+OpenAI Chat Completions, Responses and Anthropic Messages all stream tool arguments incrementally. Connect Claude Code, Cursor or Open WebUI through the gateway. The OpenAI-compatible base URL is `http://127.0.0.1:8080/v1` and Prometheus metrics are at `/metrics`. The gateway also supports MCP and dynamic LoRA.
 
 ### Build for SM86
 
@@ -281,7 +281,7 @@ The [tiered cache](docs/design/unified-tiered-host-kv.md) keeps frequently used 
 ```bash
 onecat serve --model /models/Qwen3.8-Flash-Next-NVFP4 \
   --tp 4 --kv-codec int8 --mtp-steps 5 --qsa-index sharded-fp16 \
-  --hicache-gb 32 --host 127.0.0.1 --port 18000
+  --hicache-gb 32 --host 127.0.0.1 --port 8080
 ```
 
 In a [separate 24-stream multi-turn test](https://1catai.com/results/2.1.0/#sec-sm86-hostkv), two-tier prefix caching raised second-turn hits from **6.36% to 99.17%**. Total second-turn time fell from **35.32 s to 5.35 s** and reached **4.19 s** with Premix L2. Use `--hicache-gb 0` to disable L2.

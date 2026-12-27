@@ -103,7 +103,7 @@ onecat doctor
 MODEL=/models/Qwen4-35B-A3B-NVFP4
 args=(--model "$MODEL" --tp 4 --kv-codec int8 --mtp-steps 4 --max-concurrency 2)
 onecat plan "${args[@]}" &&
-onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 18000
+onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 8080
 ```
 
 **4 × 32 GB 或 4 × 16 GB · 使用 DFlash2**，另行准备 [DFlash2 草稿权重](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2)。两种启动方式任选其一。
@@ -113,7 +113,7 @@ MODEL=/models/Qwen4-35B-A3B-NVFP4
 DRAFT=/models/Qwen4-35B-A3B-DFlash2
 args=(--model "$MODEL" --tp 4 --kv-codec int8 --dflash2-dir "$DRAFT")
 onecat plan "${args[@]}" &&
-onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 18000
+onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 8080
 ```
 
 ### 发送第一条消息
@@ -121,8 +121,8 @@ onecat serve "${args[@]}" --served-name qwen --host 127.0.0.1 --port 18000
 在同一台机器上打开另一个终端。就绪接口返回 `"ready": true` 后，即可通过 OpenAI 兼容接口对话。
 
 ```bash
-curl -fsS http://127.0.0.1:18000/ready &&
-curl -fsS http://127.0.0.1:18000/v1/chat/completions \
+curl -fsS http://127.0.0.1:8080/ready &&
+curl -fsS http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "qwen",
@@ -138,11 +138,11 @@ curl -fsS http://127.0.0.1:18000/v1/chat/completions \
 
 安装到用户目录时，将上面的 `sudo bash -s -- --version 2.1.0` 换成 `bash -s -- --version 2.1.0 --user`，并将 `~/.local/bin` 加入 `PATH`。已安装 CUDA 12 运行库的主机可追加 `--thin` 使用精简包。下载 Ubuntu 安装包后可执行 `sudo apt install ./1catrt_2.1.0_amd64.deb`。
 
-**Docker** · 在 v2.1.0 源码根目录执行。
+**Docker** · 在 `v2.1.0` 源码根目录执行。该标签的容器内监听端口为 18000。用 `dev` 分支构建时，端口映射改为 `127.0.0.1:8080:8080`。
 
 ```bash
 docker build -f docker/Dockerfile.v2 -t 1catrt:2.1.0 .
-docker run --gpus all --ipc=host -p 127.0.0.1:18000:18000 \
+docker run --gpus all --ipc=host -p 127.0.0.1:8080:18000 \
   -v /models:/models:ro -v ~/.cache/1cat:/var/cache/onecat \
   1catrt:2.1.0 serve --model /models/Qwen4-35B-A3B-NVFP4 --tp 4 --kv-codec int8
 ```
@@ -165,7 +165,7 @@ onecat doctor
 
 </details>
 
-网关支持 OpenAI Chat Completions、Responses 和 Anthropic Messages。三种协议均可增量流式返回工具参数。Claude Code、Cursor 和 Open WebUI 可通过网关接入。OpenAI 兼容地址为 `http://127.0.0.1:18000/v1`，监控端点为 `/metrics`。另支持 MCP 和动态 LoRA。
+网关支持 OpenAI Chat Completions、Responses 和 Anthropic Messages。三种协议均可增量流式返回工具参数。Claude Code、Cursor 和 Open WebUI 可通过网关接入。OpenAI 兼容地址为 `http://127.0.0.1:8080/v1`，监控端点为 `/metrics`。另支持 MCP 和动态 LoRA。
 
 ### SM86 源码构建
 
@@ -281,7 +281,7 @@ export ONECAT_SM86_LIB_DIR="$PWD/build/sm86"
 ```bash
 onecat serve --model /models/Qwen3.8-Flash-Next-NVFP4 \
   --tp 4 --kv-codec int8 --mtp-steps 5 --qsa-index sharded-fp16 \
-  --hicache-gb 32 --host 127.0.0.1 --port 18000
+  --hicache-gb 32 --host 127.0.0.1 --port 8080
 ```
 
 [另一组 24 路多轮测试](https://1catai.com/results/2.1.0/#sec-sm86-hostkv)中，启用两级前缀状态缓存后，第二轮命中率从 **6.36% 升至 99.17%**，整轮耗时从 **35.32 秒降至 5.35 秒**，Premix L2 配置进一步降至 **4.19 秒**。`--hicache-gb 0` 可关闭二级缓存。

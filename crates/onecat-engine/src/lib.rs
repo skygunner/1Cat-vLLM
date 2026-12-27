@@ -20,6 +20,7 @@ pub use engine::{
 };
 pub use onecat_kv::L2StateMetrics;
 pub use onecat_models::{PleWarmupSnapshot, ple_warmup_status};
+pub use onecat_plan::config::DEFAULT_HTTP_PORT;
 pub use onecat_plan::{ModelConfig, ModelFamily, PdRole, SchedulerPolicyConfig};
 pub use pd_disagg::PdOrchestrator;
 pub use pd_wire::{

@@ -167,10 +167,13 @@ fn cli_phase1_commercial_defaults_and_flags_parse() {
     .unwrap();
     match router.command {
         Commands::Router {
+            port,
             tokenizer,
             request_timeout_s,
             ..
         } => {
+            assert_eq!(port, 8080);
+            assert_eq!(port, onecat_serve::RouterConfig::default().port);
             assert_eq!(
                 tokenizer,
                 Some(PathBuf::from("/models/qwen/tokenizer.json"))
@@ -195,6 +198,7 @@ fn cli_phase1_commercial_defaults_and_flags_parse() {
     .unwrap();
     match serve_auto.command {
         Commands::Serve {
+            port,
             max_context,
             max_concurrency,
             served_name,
@@ -205,6 +209,8 @@ fn cli_phase1_commercial_defaults_and_flags_parse() {
             default_greedy,
             ..
         } => {
+            assert_eq!(port, 8080);
+            assert_eq!(port, onecat_plan::EngineConfig::default().port);
             assert_eq!(max_context, None);
             assert_eq!(max_concurrency, None);
             assert_eq!(tp, None);

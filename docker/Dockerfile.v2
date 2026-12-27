@@ -82,10 +82,10 @@ ENV LD_LIBRARY_PATH=/usr/local/lib:${LD_LIBRARY_PATH} \
     ONECAT_BACKEND_LIB_DIR=/usr/local/lib \
     ONECAT_CACHE_DIR=/var/cache/onecat/packs
 VOLUME ["/models", "/var/cache/onecat"]
-EXPOSE 18000
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:18000/health >/dev/null || exit 1
+  CMD curl -fsS http://127.0.0.1:8080/health >/dev/null || exit 1
 
 # Run as non-root by default (pass `--user 0:0` if mounting root-owned host cache volumes).
 USER onecat:onecat

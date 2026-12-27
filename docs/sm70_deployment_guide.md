@@ -65,7 +65,7 @@ onecat serve \
   --tp 4 \
   --mtp-steps 4 \
   --host 0.0.0.0 \
-  --port 18000
+  --port 8080
 ```
 
 如需长上下文（如 64K–256K），可启用 INT8 KV 编码：
@@ -76,7 +76,7 @@ onecat serve \
   --tp 4 \
   --kv-codec int8 \
   --mtp-steps 4 \
-  --port 18000
+  --port 8080
 ```
 
 ### 3. Qwen4-35B-A3B-FP8 + DFlash2-7（4×V100）
@@ -87,7 +87,7 @@ onecat serve \
   --model /path/to/models/Qwen4-35B-A3B-FP8 \
   --dflash2-dir /path/to/models/Qwen4-35B-A3B-DFlash2 \
   --tp 4 \
-  --port 18000
+  --port 8080
 
 # 若已提前通过 `onecat pack` 生成 .1cw 权重包，可直接指定 --pack-dir：
 onecat serve \
@@ -95,7 +95,7 @@ onecat serve \
   --pack-dir /path/to/packs/qwen4_tp4 \
   --tp 4 \
   --mtp-steps 7 \
-  --port 18000
+  --port 8080
 ```
 
 ### 4. Gemma 4（E2B / E4B / 26B-A4B MoE / 31B Dense）
@@ -104,7 +104,7 @@ onecat serve \
 onecat serve \
   --model /path/to/models/gemma-4-26b-a4b \
   --tp 4 \
-  --port 18000
+  --port 8080
 ```
 
 ### 5. 离线打包与缓存管理
@@ -138,7 +138,7 @@ onecat serve \
   --pack-dir /path/to/packs/dsv41_stage0 \
   --tp 4 --pp 4 --pp-stage 0 \
   --pp-master 0.0.0.0:29500 \
-  --host 0.0.0.0 --port 18000
+  --host 0.0.0.0 --port 8080
 
 # 节点 1..3 (Stage 1..3 / Workers；在 Stage 3 上可设置 ONECAT_DSPARK_DIR)
 ONECAT_DSPARK_DIR=/path/to/packs/dsv41_dspark \
@@ -159,10 +159,10 @@ onecat serve \
 
 ```bash
 onecat router \
-  --workers http://10.0.0.11:18000,http://10.0.0.12:18000 \
+  --workers http://10.0.0.11:8080,http://10.0.0.12:8080 \
   --tokenizer /path/to/models/Qwen4-35B-A3B-FP8/tokenizer.json \
   --host 0.0.0.0 \
-  --port 18000
+  --port 8080
 ```
 
 ---
@@ -175,11 +175,11 @@ onecat router \
 docker build -f docker/Dockerfile.v2 -t 1catrt:2.0.0 .
 
 docker run --gpus all --ipc=host \
-  -p 18000:18000 \
+  -p 8080:8080 \
   -v /path/to/models:/models:ro \
   -v /path/to/onecat-cache:/var/cache/onecat \
   1catrt:2.0.0 \
-  serve --model /models/Qwen3.8-27B-QUASAR-NVFP4 --tp 4 --mtp-steps 4 --port 18000
+  serve --model /models/Qwen3.8-27B-QUASAR-NVFP4 --tp 4 --mtp-steps 4 --port 8080
 ```
 
 ---
@@ -229,5 +229,5 @@ docker run --gpus all --ipc=host \
 onecat bench --model /path/to/models/Qwen3.8-27B-QUASAR-NVFP4 --tp 4 --concurrency 1 --no-spec-dynamic
 
 # 在线 HTTP 冒烟与基线回归验收
-onecat verify --base-url http://127.0.0.1:18000 --model <served-name> --json-out verify.json
+onecat verify --base-url http://127.0.0.1:8080 --model <served-name> --json-out verify.json
 ```

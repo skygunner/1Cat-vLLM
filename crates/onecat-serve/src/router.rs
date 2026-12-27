@@ -108,7 +108,7 @@ impl Default for RouterConfig {
             prefill_workers: Vec::new(),
             decode_workers: Vec::new(),
             host: "0.0.0.0".to_string(),
-            port: 18000,
+            port: onecat_engine::DEFAULT_HTTP_PORT,
             api_key: None,
             tokenizer_path: None,
             health_interval_secs: 5,
