@@ -160,3 +160,114 @@ time on the square 512 case. The unchanged 2049 dispatch illustrates the
 run-to-run variation. These are per-kernel times. End-to-end impact depends
 on the layer mix and the other changes. Local build records are in
 `build/p12diag/p0/a8build/` and the extra checks in `build/p12diag/p0/micro/`.
+
+### Original history pair, probes removed
+
+Four new servers used the P12 executable `f03eca22aacb90ad` and the two
+libraries above. Each process mapped the intended library. Temperature 0,
+seed 42, high effort, 16384 reasoning tokens available, top five logprobs,
+64K context, TP2, INT8 KV, dynamic speculation up to 7 and no CUDA graphs.
+The 278-token prompt hit 0 or 208 depending on history. The subsequent
+1051-token prompt hit 272 in both arms. Both stages ended on stop.
+
+| Library | 278-token response lengths B / A+B | Target lengths B / A+B | First target ID difference within the pair | First target ID difference vs original B |
+|---|---|---|---|---:|
+| Original dispatch, earlier P12 run | 244 / 237 | 403 / 360 | 168 | — |
+| Group | 244 / 244 | 323 / 323 | None | 88 |
+| Whole | 237 / 237 | 397 / 397 | None | 168 |
+
+Both candidates also matched all returned probabilities within each pair,
+including the top alternatives. Group reproduced the original 278-token
+response. For the target it diverged from original B at token 88 with
+top-two gaps of 0.0390625 versus 0.09375. Whole diverged at token 168 with
+gaps of 0.0078125 versus 0.0390625. For both candidates the first target
+top-five list already differed from original B. A different cache history
+and a different arithmetic policy are separate comparisons. Restoring
+agreement across histories gives no automatic quality guarantee.
+
+Local reproduction uses `p0/replay/run_all.sh` and `p0/replay/compare_all.sh`
+under the diagnostic directory. The latter records zero-based indices.
+The private requests are excluded from version control.
+
+## B · Does speculative decoding commit the right device state?
+
+### Method
+
+Use four fresh processes on the 278 → 1051 history with a controlled
+prefill, TP2, INT8 KV, block size 16, 64K limit, chunk 4096, one request
+at a time, no graphs, greedy, seed 42 and high effort. The plain process
+has no draft model. Dynamic uses up to seven proposals. Fixed processes
+add `--no-spec-dynamic` and select K=7 or K=4. There is no API logprob
+request here because it changes the verifier path. The probe executable
+is `2f8fb98d1eb82896`, the controlled library is `e54bb5c45162aa66` and
+the short attention control is `ONECAT_SWAC_FORCE_SK=2`. Device reads
+are synchronous. No throughput claim uses these runs.
+
+For each round let *b* be its initial KV length and *j* the number of
+consecutive matching draft and target IDs before the first mismatch, or
+K if all match. Verify that the engine commits *j + 1* rows, that the
+next round starts there and that both ranks agree. Only positions *b*
+through *b + j* have the committed prefix. A later round may compute
+the same position with different preceding tokens. Select the dump by
+both round base and position, using the actual width *K + 1*.
+
+### Results for the 1051-token request alone
+
+| Check | Dynamic | Fixed 7 | Fixed 4 |
+|---|---:|---:|---:|
+| Verification rounds | 140 | 130 | 144 |
+| Proposed / accepted draft tokens | 606 / 262 | 910 / 272 | 576 / 258 |
+| Rounds rejecting at least one draft | 103 | 116 | 111 |
+| Rejections crossing a 16-row page boundary | 19 | 40 | 17 |
+| Restored prefix / new prefill rank-layer hashes matching plain | 104 / 104 | 104 / 104 | 104 / 104 |
+| Generated IDs matching plain | 403 | 403 | 403 |
+| Committed decode top-two IDs, FP16 values and gaps matching plain | 402 | 402 | 402 |
+| Committed decode KV row hashes matching plain | 41808 | 41808 | 41808 |
+| Unchanged preceding rows checked across rounds | 116480 | 108160 | 119808 |
+| Saved raw logit shards matching plain | 10 / 10 | 10 / 10 | 10 / 10 |
+| Saved raw committed KV rows matching plain | 520 / 520 | 520 / 520 | 520 / 520 |
+
+The first prediction comes from the last prefill row, checked separately.
+The remaining 402 predictions cover 52 layers on two ranks. Each 264-byte
+row includes K, V and their scales. The prefix has 272 reused positions and
+779 new ones. The earlier 278-token request agreed on all 244 IDs. Including
+both requests gives 67080 committed decode rank-layer rows per comparison.
+
+**Token 175.** The predictor is at position 1050 + 174 = 1224. All three
+speculative runs begin that round at 1223, accept one proposal and reject
+666 for 26. Dynamic used K=3 here. Both candidates have the same rounded
+post-softcap score (`0x4c3a`, 16.90625). Plain and speculative runs select
+26. Each rank's 202240-byte logit row matches plain exactly. This reproduces
+the tie described in the [original verifier report](REPORT-PHASE12.md)
+with the repaired decision path.
+
+**Rollback.** At 1225 and 1226 the rejected bytes persist until the next
+write. The next pre-write dump matches the rejected post-write dump. After
+recomputation the committed bytes match plain. The cross-page examples at
+1113 (dynamic and fixed 7, *j* = 3) and 1119 (fixed 4, *j* = 0) cross from
+page 69 to 70. The checker follows the same physical slots and compares
+the final committed rows on both ranks in all 13 global and 39 sliding
+layers. It found no visibility of incorrect speculative state in these runs.
+
+As a negative control, rank 0 at position 1222 in the rejected round
+starting at 1218 differs from plain in 169922 bytes for dynamic and fixed 7
+and 166812 for fixed 4. A comparison on position alone would report a false
+divergence. The initial analysis also assumed width eight. Replacing it with
+the actual round width restored coverage of K=4 and narrow dynamic rounds.
+
+The device captures survived the first worker's interrupted handoff.
+A separate Pi-Bolt checker rederived the acceptance lengths from the raw
+records and checked engine commits, rank synchronization, slots and
+predictions. To recheck the local captures run the commands below from
+the project root. The private inputs and probe build stay local.
+
+```bash
+node build/p12diag/p0/btrace/tools/analyze.js
+node build/p12diag/p0/bcheck/bcheck.js
+```
+
+The second command returned `BCHECK PASS` (checker SHA-256 prefix
+`54cba75451565761`). All five positions 1222–1226 were compared byte for
+byte. Elsewhere KV agreement is based on FNV-64 checksums. End-of-request
+speculative tails beyond the last committed row have no subsequent read
+to check. These data bound the claim to this history, build and hardware.
