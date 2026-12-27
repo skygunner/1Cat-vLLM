@@ -33,6 +33,7 @@ pub enum ToolParserKind {
 /// Incremental tool-call or visible text event emitted while streaming.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolDelta {
+    Phase(&'static str),
     Text(String),
     Start {
         index: usize,
@@ -73,6 +74,7 @@ impl DualToolReindexer {
             &mut self.hermes_map
         };
         match ev {
+            ToolDelta::Phase(p) => ToolDelta::Phase(p),
             ToolDelta::Text(t) => ToolDelta::Text(t),
             ToolDelta::Start { index, id, name } => {
                 let assigned = self.next_index;
@@ -310,6 +312,7 @@ mod tests {
         let mut apply = |events: Vec<ToolDelta>| {
             for ev in events {
                 match ev {
+                    ToolDelta::Phase(_) => {}
                     ToolDelta::Text(t) => text.push_str(&t),
                     ToolDelta::Start { index, id, name } => {
                         assert!(id.starts_with("call_"));

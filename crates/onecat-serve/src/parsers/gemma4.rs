@@ -463,6 +463,7 @@ mod tests {
             let s = ch.to_string();
             for ev in p.push(&s) {
                 match ev {
+                    ToolDelta::Phase(_) => {}
                     ToolDelta::Text(t) => text.push_str(&t),
                     ToolDelta::Start { name, .. } => calls.push((name, String::new())),
                     ToolDelta::ArgsDelta { index, delta } => calls[index].1.push_str(&delta),

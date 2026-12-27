@@ -153,6 +153,15 @@ pub struct ResponsesResponse {
     pub timings: Option<crate::openai_types::CompletionTimings>,
 }
 
+pub(crate) fn message_item(id: &str, status: &str, phase: Option<&str>, content: Value) -> Value {
+    let mut item =
+        json!({"id":id,"type":"message","status":status,"role":"assistant","content":content});
+    if let Some(p) = phase {
+        item["phase"] = json!(p);
+    }
+    item
+}
+
 pub fn build_responses_body(
     resp_id: String,
     model: String,
@@ -242,17 +251,27 @@ fn build_responses_body_with_incomplete(
             && stop_incomplete_reason.is_none()
             && !(truncated && parsed.reasoning.is_some()))
     {
-        output.push(json!({
-            "id": format!("msg_{}", &Uuid::new_v4().simple().to_string()[..16]),
-            "type": "message",
-            "status": message_status,
-            "role": "assistant",
-            "content": [{
-                "type": "output_text",
-                "text": parsed.content,
-                "annotations": []
-            }]
-        }));
+        let mut start = 0;
+        let mut phase = None;
+        for (end, next) in parsed
+            .phases
+            .into_iter()
+            .chain([(parsed.content.len(), "")])
+        {
+            if let Some(text) = parsed.content.get(start..end)
+                && (!text.is_empty() || parsed.content.is_empty() && next.is_empty())
+            {
+                let id = format!("msg_{}", &Uuid::new_v4().simple().to_string()[..16]);
+                output.push(message_item(
+                    &id,
+                    message_status,
+                    phase,
+                    json!([{"type":"output_text","text":text,"annotations":[] }]),
+                ));
+            }
+            start = end;
+            phase = Some(next);
+        }
     }
     for tc in parsed.tool_calls {
         output.push(json!({
@@ -654,11 +673,15 @@ pub async fn responses_handler(
             .as_ref()
             .is_some_and(|c| c.is_strict() && validate_json_response(c, &parsed.content).is_err());
     if let Some(ref c) = constraint {
+        let before = parsed.content.len();
         finalize_structured_content(
             c,
             &mut parsed.content,
             "responses text.format validation warning",
         );
+        if parsed.content.len() != before {
+            parsed.phases.clear();
+        }
     }
     let stop_incomplete =
         (had_truncated_tool_call || stop_truncated_strict).then_some("stop_sequence");

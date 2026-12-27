@@ -104,10 +104,10 @@ impl MuseGlimmerAtemStreamParser {
         loop {
             match self.mode {
                 Mode::Text => {
-                    if self.at_stream_start && !self.consume_leading_header(eof) {
+                    if self.at_stream_start && !self.consume_leading_header(eof, out) {
                         return;
                     }
-                    if self.strip_next_envelope_at_front(eof) == FrontStatus::NeedMore {
+                    if self.strip_next_envelope_at_front(eof, out) == FrontStatus::NeedMore {
                         return;
                     }
                     let next_marker = find_earliest_marker(&self.buf, self.parse_tools);
@@ -132,7 +132,7 @@ impl MuseGlimmerAtemStreamParser {
                             }
                             Marker::StartAsst => {
                                 if let Some(msg_pos) = self.buf.find(MSG_END) {
-                                    self.buf.drain(..msg_pos + MSG_END.len());
+                                    self.consume_header(msg_pos, out);
                                 } else if eof || self.buf.len() > 256 {
                                     out.push(ToolDelta::Text(self.buf.clone()));
                                     self.buf.clear();
@@ -354,14 +354,25 @@ impl MuseGlimmerAtemStreamParser {
         false
     }
 
-    fn consume_leading_header(&mut self, eof: bool) -> bool {
+    fn consume_header(&mut self, end: usize, out: &mut Vec<ToolDelta>) {
+        let raw = &self.buf[..end];
+        let header = raw.strip_prefix(START_ASST).unwrap_or(raw).trim();
+        match header {
+            "to=user" => out.push(ToolDelta::Phase("final_answer")),
+            "to=commentary" => out.push(ToolDelta::Phase("commentary")),
+            _ => {}
+        }
+        self.buf.drain(..end + MSG_END.len());
+    }
+
+    fn consume_leading_header(&mut self, eof: bool, out: &mut Vec<ToolDelta>) -> bool {
         let trimmed = self.buf.trim_start_matches(' ');
         if trimmed.is_empty() {
             return eof;
         }
         if trimmed.starts_with("to=") {
             if let Some(pos) = self.buf.find(MSG_END) {
-                self.buf.drain(..pos + MSG_END.len());
+                self.consume_header(pos, out);
                 self.at_stream_start = false;
                 return true;
             }
@@ -382,7 +393,7 @@ impl MuseGlimmerAtemStreamParser {
         true
     }
 
-    fn strip_next_envelope_at_front(&mut self, eof: bool) -> FrontStatus {
+    fn strip_next_envelope_at_front(&mut self, eof: bool, out: &mut Vec<ToolDelta>) -> FrontStatus {
         loop {
             if self.buf.starts_with(EOM) {
                 self.buf.drain(..EOM.len());
@@ -394,7 +405,7 @@ impl MuseGlimmerAtemStreamParser {
             }
             if self.buf.starts_with(START_ASST) {
                 if let Some(pos) = self.buf.find(MSG_END) {
-                    self.buf.drain(..pos + MSG_END.len());
+                    self.consume_header(pos, out);
                     continue;
                 }
                 if !eof && self.buf.len() < 256 {
@@ -452,6 +463,8 @@ fn strip_complete_envelopes(s: &str) -> String {
     let mut out = s.replace(EOM, "").replace(EOT, "");
     while let Some(a) = out.find(START_ASST) {
         let Some(rel) = out[a..].find(MSG_END) else {
+            // Length/stop may cut a reserved Harmony header before its message marker.
+            out.truncate(a);
             break;
         };
         out.replace_range(a..a + rel + MSG_END.len(), "");

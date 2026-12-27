@@ -367,6 +367,7 @@ impl ChatSseDriver {
                 choices: vec![ChatChunkChoice {
                     index: 0,
                     delta: ChatDelta {
+                        phase: None,
                         role: self.take_role(),
                         content: None,
                         reasoning_content: None,
@@ -415,19 +416,29 @@ impl ChatSseDriver {
 
     fn emit_parsed_event(&mut self, ev: ParsedEvent, out: &mut Vec<String>) {
         let delta = match ev {
+            ParsedEvent::Phase(p) => ChatDelta {
+                phase: Some(p),
+                role: self.take_role(),
+                content: None,
+                reasoning_content: None,
+                tool_calls: None,
+            },
             ParsedEvent::Reasoning(r) => ChatDelta {
+                phase: None,
                 role: self.take_role(),
                 content: None,
                 reasoning_content: Some(r),
                 tool_calls: None,
             },
             ParsedEvent::Content(c) => ChatDelta {
+                phase: None,
                 role: self.take_role(),
                 content: Some(c),
                 reasoning_content: None,
                 tool_calls: None,
             },
             ParsedEvent::ToolStart { index, id, name } => ChatDelta {
+                phase: None,
                 role: self.take_role(),
                 content: None,
                 reasoning_content: None,
@@ -442,6 +453,7 @@ impl ChatSseDriver {
                 }]),
             },
             ParsedEvent::ToolArgsDelta { index, delta } => ChatDelta {
+                phase: None,
                 role: self.take_role(),
                 content: None,
                 reasoning_content: None,
@@ -505,6 +517,7 @@ impl ChatSseDriver {
             choices: vec![ChatChunkChoice {
                 index: 0,
                 delta: ChatDelta {
+                    phase: None,
                     role: self.take_role(),
                     content: None,
                     reasoning_content: None,

@@ -382,11 +382,15 @@ pub async fn chat_completions_handler(
                 .unwrap_or(0);
         }
         if let Some(ref c) = constraint {
+            let before = parsed.content.len();
             finalize_structured_content(
                 c,
                 &mut parsed.content,
                 "response_format structured output validation warning",
             );
+            if parsed.content.len() != before {
+                parsed.phases.clear();
+            }
         }
         let has_tc = !parsed.tool_calls.is_empty();
         let finish_str = if has_tc && finish == FinishReason::Stop {
@@ -415,6 +419,7 @@ pub async fn chat_completions_handler(
         choices.push(ChatChoice {
             index,
             message: ChatChoiceMessage {
+                content_phases: parsed.phases,
                 role: "assistant",
                 content: content_opt,
                 reasoning_content: parsed.reasoning,

@@ -48,6 +48,7 @@ fn collect_stream(
     let mut calls: Vec<(String, String, bool)> = Vec::new();
     for ev in events {
         match ev {
+            ParsedEvent::Phase(_) => {}
             ParsedEvent::Content(c) => content.push_str(&c),
             ParsedEvent::ToolStart { index, name, .. } => {
                 while calls.len() <= index {

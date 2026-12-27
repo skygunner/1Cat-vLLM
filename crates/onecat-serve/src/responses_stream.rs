@@ -23,7 +23,7 @@ use crate::responses::responses_store::{
     ResponseStoreCommit, ResponsesStore, assistant_message_from_output_items,
     global_responses_store,
 };
-use crate::responses::{ResponseUsage, ResponsesResponse};
+use crate::responses::{ResponseUsage, ResponsesResponse, message_item};
 
 enum ActiveResponseItem {
     None,
@@ -64,6 +64,7 @@ pub struct ResponsesStreamDriver {
     next_output_index: usize,
     active: ActiveResponseItem,
     completed_items: Vec<Value>,
+    phase: Option<&'static str>,
     full_output_text: String,
     input_tokens: usize,
     cached_tokens: usize,
@@ -94,6 +95,7 @@ impl ResponsesStreamDriver {
             next_output_index: 0,
             active: ActiveResponseItem::None,
             completed_items: Vec::new(),
+            phase: None,
             full_output_text: String::new(),
             input_tokens,
             cached_tokens: 0,
@@ -422,13 +424,7 @@ impl ResponsesStreamDriver {
                     "response.content_part.done",
                     json!({ "item_id": item_id, "output_index": output_index, "content_index": 0, "part": part }),
                 );
-                let item = json!({
-                    "id": item_id,
-                    "type": "message",
-                    "status": item_status,
-                    "role": "assistant",
-                    "content": [part]
-                });
+                let item = message_item(&item_id, item_status, self.phase, json!([part]));
                 self.completed_items.push(item.clone());
                 self.push_ev(
                     out,
@@ -503,19 +499,21 @@ impl ResponsesStreamDriver {
                     );
                 }
             }
+            ParsedEvent::Phase(p) => {
+                self.close_active("completed", out);
+                self.phase = Some(p);
+            }
             ParsedEvent::Content(c) => {
                 if !matches!(self.active, ActiveResponseItem::Message { .. }) {
                     self.close_active("completed", out);
                     let item_id = format!("msg_{}", &Uuid::new_v4().simple().to_string()[..16]);
                     let output_index = self.next_output_index;
                     self.next_output_index += 1;
+                    let item = message_item(&item_id, "in_progress", self.phase, json!([]));
                     self.push_ev(
                         out,
                         "response.output_item.added",
-                        json!({
-                            "output_index": output_index,
-                            "item": { "id": item_id, "type": "message", "status": "in_progress", "role": "assistant", "content": [] }
-                        }),
+                        json!({"output_index":output_index,"item":item}),
                     );
                     self.push_ev(
                         out,

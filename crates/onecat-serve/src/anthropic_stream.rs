@@ -382,6 +382,7 @@ impl AnthropicStreamDriver {
                     out.push(("content_block_delta", delta.to_string()));
                 }
             }
+            ParsedEvent::Phase(_) => {}
             ParsedEvent::Content(text) => {
                 if !matches!(self.active, ActiveBlock::Text { .. }) {
                     self.close_active_block(out);

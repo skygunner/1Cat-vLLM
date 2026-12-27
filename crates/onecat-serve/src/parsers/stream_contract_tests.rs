@@ -283,6 +283,7 @@ fn exhaustive_all_tool_parser_kinds_stream_incrementally_before_close() {
                     for chunk in split_chunks(&fx.body_before_close, chunk_mode) {
                         for ev in parser.push(&chunk) {
                             match ev {
+                                ToolDelta::Phase(_) => {}
                                 ToolDelta::Start { name, .. } => {
                                     assert_eq!(
                                         name, fx.expected_name,

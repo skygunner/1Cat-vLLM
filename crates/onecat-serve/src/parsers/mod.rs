@@ -175,6 +175,7 @@ impl ParserFamily {
 /// Unified incremental event emitted by `OutputStreamParser`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedEvent {
+    Phase(&'static str),
     Reasoning(String),
     Content(String),
     ToolStart {
@@ -204,6 +205,8 @@ pub struct CompletedToolCall {
 pub struct ParsedOutput {
     pub reasoning: Option<String>,
     pub content: String,
+    /// UTF-8 byte offsets of explicit public message headers in content.
+    pub phases: Vec<(usize, &'static str)>,
     pub tool_calls: Vec<CompletedToolCall>,
     pub invalid_tool_call: bool,
 }
@@ -435,6 +438,7 @@ impl OutputStreamParser {
     fn route_tool_delta(&mut self, ev: ToolDelta, out: &mut Vec<ParsedEvent>) {
         if !self.buffer_incomplete_tool_calls {
             match ev {
+                ToolDelta::Phase(p) => out.push(ParsedEvent::Phase(p)),
                 ToolDelta::Text(t) => out.push(ParsedEvent::Content(t)),
                 ToolDelta::Start { index, id, name } => {
                     self.active_tool_index = Some(index);
@@ -454,6 +458,7 @@ impl OutputStreamParser {
             return;
         }
         match ev {
+            ToolDelta::Phase(p) => out.push(ParsedEvent::Phase(p)),
             ToolDelta::Text(t) if self.pending_tool_events.is_empty() => {
                 out.push(ParsedEvent::Content(t))
             }
@@ -594,12 +599,14 @@ pub fn parse_complete_with_finish_stop_and_tools(
 pub fn collect_parsed_events(family: ParserFamily, events: Vec<ParsedEvent>) -> ParsedOutput {
     let mut reasoning = String::new();
     let mut content = String::new();
+    let mut phases = Vec::new();
     let mut tool_calls: Vec<CompletedToolCall> = Vec::new();
 
     for ev in events {
         match ev {
             ParsedEvent::Reasoning(r) => reasoning.push_str(&r),
             ParsedEvent::Content(c) => content.push_str(&c),
+            ParsedEvent::Phase(p) => phases.push((content.len(), p)),
             ParsedEvent::ToolStart { index, id, name } => {
                 while tool_calls.len() <= index {
                     tool_calls.push(CompletedToolCall {
@@ -632,6 +639,7 @@ pub fn collect_parsed_events(family: ParserFamily, events: Vec<ParsedEvent>) -> 
             Some(reasoning)
         },
         content,
+        phases,
         tool_calls,
         invalid_tool_call: false,
     }

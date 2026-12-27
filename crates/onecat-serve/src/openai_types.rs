@@ -331,6 +331,8 @@ pub struct OpenAiToolCallDelta {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatChoiceMessage {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub content_phases: Vec<(usize, &'static str)>,
     pub role: &'static str,
     pub content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -366,6 +368,8 @@ pub struct ChatCompletionResponse {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatDelta {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phase: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]

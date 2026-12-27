@@ -93,6 +93,7 @@ fn run_tools(chunks: &[&str], schemas: Option<Arc<ToolParamSchemaIndex>>, trunca
     };
     for ev in events {
         match ev {
+            ToolDelta::Phase(_) => {}
             ToolDelta::Text(t) => run.text.push_str(&t),
             ToolDelta::Start { index, name, .. } => {
                 assert_eq!(run.calls.len(), index);

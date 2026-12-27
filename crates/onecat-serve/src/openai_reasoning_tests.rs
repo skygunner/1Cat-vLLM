@@ -195,3 +195,54 @@ fn families_that_always_split_keep_splitting_with_thinking_off() {
         assert!(!parse.implicit_thinking);
     }
 }
+
+#[test]
+fn chat_public_phases_do_not_depend_on_json_or_chunk_boundaries() {
+    use crate::parsers::{OutputStreamParser, parse_complete};
+    let family = ParserFamily::MuseGlimmer;
+    let raw = " to=commentary<|message|>进度<|eom|><|start|>assistant to=user<|message|>{}<|eot|>";
+    let literal = " to=user<|message|>进度{}<|eot|>";
+    let parsed = parse_complete(family, raw, false, true, false);
+    let inline = parse_complete(family, literal, false, true, false);
+    assert_eq!(parsed.content, inline.content);
+    assert_eq!(parsed.phases, [(0, "commentary"), (6, "final_answer")]);
+    assert_eq!(inline.phases, [(0, "final_answer")]);
+    let parser = OutputStreamParser::new(family, false, true, false);
+    let mut driver = ChatSseDriver::new("id".into(), "m".into(), 1, false, 1, parser);
+    let mut text = String::new();
+    let mut phases = Vec::new();
+    for ch in raw.chars() {
+        for data in driver.push_token(&ch.to_string(), None, 1, 1) {
+            let v: Value = serde_json::from_str(&data).unwrap();
+            let delta = &v["choices"][0]["delta"];
+            if let Some(p) = delta["phase"].as_str() {
+                phases.push((text.len(), p.to_owned()));
+            }
+            if let Some(s) = delta["content"].as_str() {
+                text.push_str(s);
+            }
+        }
+    }
+    assert_eq!(text, parsed.content);
+    assert_eq!(
+        phases,
+        [(0, "commentary".to_owned()), (6, "final_answer".to_owned())]
+    );
+}
+
+#[test]
+fn truncated_harmony_header_is_not_public_text_or_a_tool() {
+    for tools in [true, false] {
+        let parsed = crate::parsers::parse_complete_with_finish(
+            ParserFamily::MuseGlimmer,
+            " to=commentary<|message|>progress<|eom|><|start|>assistant to=user<|mess",
+            false,
+            true,
+            tools,
+            FinishReason::Length,
+        );
+        assert_eq!(parsed.content, "progress");
+        assert_eq!(parsed.phases, [(0, "commentary")]);
+        assert!(parsed.tool_calls.is_empty());
+    }
+}
