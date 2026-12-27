@@ -172,6 +172,7 @@ impl SM70ExecutionPlan {
         if !matches!(config.tp_size, 1 | 2 | 4 | 8) {
             bail!("tp_size must be 1, 2, 4, or 8 (got {})", config.tp_size);
         }
+        scheduler.topology.validate(config.tp_size)?;
         if config.pp_size == 0 {
             bail!("pp_size must be >= 1");
         }
@@ -215,6 +216,13 @@ impl SM70ExecutionPlan {
             );
         }
 
+        for group in selected_ids.chunks(config.tp_size) {
+            for (i, id) in group.iter().enumerate() {
+                if group[..i].contains(id) {
+                    bail!("duplicate GPU device {id} in TP group {group:?}");
+                }
+            }
+        }
         let mut selected_hw = Vec::with_capacity(selected_ids.len());
         for &dev_id in &selected_ids {
             let info = hw_infos
@@ -242,6 +250,10 @@ impl SM70ExecutionPlan {
         let mut min_free_vram = u64::MAX;
         let first_sm = (selected_hw[0].sm_major, selected_hw[0].sm_minor);
         let is_non_sm = first_sm == (0, 0);
+        let topo = scheduler.topology;
+        if !is_non_sm && (topo.is_lockstep_dp() || topo.ep_size > 1 || topo.l3_nvme_gb > 0.0) {
+            bail!("--dp > 1, --ep > 1 and --l3-nvme-gb > 0 require a compiled graph backend");
+        }
         let target_arch =
             crate::backend::ArchBackend::from_compute_capability(first_sm.0, first_sm.1);
         for info in &selected_hw {

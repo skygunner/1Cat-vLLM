@@ -97,6 +97,43 @@ fn dsv41_plan(cfg: &EngineConfig) -> anyhow::Result<SM70ExecutionPlan> {
     SM70ExecutionPlan::resolve(cfg, &full_mesh_v100s(4), &deepseek_v41_cfg())
 }
 
+#[test]
+fn plan_rejects_duplicate_local_ranks_and_invalid_topology() {
+    let hw = full_mesh_v100s(2);
+    let model = qwen25_fp16_cfg();
+    let mut cfg = EngineConfig {
+        tp_size: 2,
+        max_context: 4096,
+        devices: vec![1, 0],
+        ..EngineConfig::default()
+    };
+    SM70ExecutionPlan::resolve(&cfg, &hw, &model).unwrap();
+    cfg.devices = vec![0, 0];
+    let err = SM70ExecutionPlan::resolve(&cfg, &hw, &model).unwrap_err();
+    assert!(err.to_string().contains("duplicate"));
+    cfg.devices.clear();
+    for (dp_size, ep_size, l3_nvme_gb, reason) in [
+        (0, 1, 0.0, "dp_size"),
+        (1, 5, 0.0, "ep_size"),
+        (1, 1, f32::NAN, "l3_nvme_gb"),
+        (2, 2, 8.0, "compiled"),
+    ] {
+        let scheduler = crate::SchedulerPolicyConfig {
+            topology: crate::TopologyConfig {
+                dp_size,
+                ep_size,
+                l3_nvme_gb,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let err =
+            SM70ExecutionPlan::resolve_with_scheduler_config(&cfg, &hw, &model, false, scheduler)
+                .unwrap_err();
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+}
+
 fn dsv41_pp4_tp4_cfg() -> EngineConfig {
     EngineConfig {
         tp_size: 4,

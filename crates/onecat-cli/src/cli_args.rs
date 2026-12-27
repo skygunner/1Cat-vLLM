@@ -60,13 +60,13 @@ pub(crate) struct SchedulerCliArgs {
     /// pieces; needs --short-prompt-chunk.
     #[arg(long)]
     pub(crate) short_prompt_threshold: Option<usize>,
-    /// Lockstep Attention Data-Parallel replica groups (`1` = standard TP, `2` = DP2xTP4).
+    /// Lockstep Attention Data-Parallel replica groups (values above 1 require a compiled graph backend).
     #[arg(long, default_value_t = 1)]
     pub(crate) dp: usize,
-    /// Global Expert-Parallel shard count spanning lockstep ranks (`1` = disabled, `8` = EP8).
+    /// Global Expert-Parallel shards across lockstep ranks (values above 1 require a compiled graph backend).
     #[arg(long, default_value_t = 1)]
     pub(crate) ep: usize,
-    /// L3 NVMe KV cache capacity in GiB (`0.0` disables L3 NVMe tiering).
+    /// L3 NVMe KV cache capacity in GiB (positive values require a compiled graph backend).
     #[arg(long, default_value_t = 0.0)]
     pub(crate) l3_nvme_gb: f32,
     /// Disable fast intra-node cross-DP KV migration when running lockstep DP > 1.
