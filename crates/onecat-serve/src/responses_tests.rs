@@ -709,3 +709,25 @@ fn test_responses_mistral5_implicit_close_reasoning_fallback() {
     assert_eq!(v["output"][0]["type"], "reasoning");
     assert_eq!(v["output"][0]["content"][0]["text"], "step 1: compute");
 }
+
+#[test]
+fn responses_usage_omits_output_tokens_details_without_counter_and_reads_old_data() {
+    let usage = ResponseUsage::with_cache(3, 0, 15);
+    let v = serde_json::to_value(&usage).unwrap();
+    assert!(v.get("output_tokens_details").is_none());
+    assert_eq!(usage.clone().with_budget(&None), usage);
+    let old: ResponseUsage = serde_json::from_value(json!({
+        "input_tokens": 3,
+        "output_tokens": 15,
+        "total_tokens": 18,
+        "input_tokens_details": { "cached_tokens": 0 }
+    }))
+    .unwrap();
+    assert_eq!(old, usage);
+    assert!(
+        serde_json::to_value(&old)
+            .unwrap()
+            .get("output_tokens_details")
+            .is_none()
+    );
+}

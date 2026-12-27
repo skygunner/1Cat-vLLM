@@ -74,6 +74,7 @@ pub struct ResponsesStreamDriver {
     matched_stop: Option<String>,
     started: bool,
     finished: bool,
+    pub(crate) budget: crate::glimmer_budget::Counter,
 }
 
 impl ResponsesStreamDriver {
@@ -105,6 +106,7 @@ impl ResponsesStreamDriver {
             matched_stop: None,
             started: false,
             finished: false,
+            budget: None,
         }
     }
 
@@ -239,6 +241,7 @@ impl ResponsesStreamDriver {
 
     fn usage(&self) -> ResponseUsage {
         ResponseUsage::with_cache(self.input_tokens, self.cached_tokens, self.output_tokens)
+            .with_budget(&self.budget)
     }
 
     pub(crate) fn emit_terminal(

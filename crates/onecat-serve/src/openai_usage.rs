@@ -101,6 +101,20 @@ pub struct CompletionTokensDetails {
     pub thinking_budget_enforced: Option<bool>,
 }
 
+impl CompletionTokensDetails {
+    pub(crate) fn from_budget(counter: &crate::glimmer_budget::Counter) -> Option<Self> {
+        let budget = counter.as_ref()?;
+        let (used, segments) = budget.counts();
+        Some(Self {
+            reasoning_tokens: used,
+            thinking_budget: Some(budget.limit),
+            reasoning_segments: Some(segments),
+            thinking_budget_hit: Some(used >= budget.limit),
+            thinking_budget_enforced: Some(used <= budget.limit),
+        })
+    }
+}
+
 /// Per-request context occupancy reported in single-choice OpenAI `usage.context`.
 ///
 /// `max_context_tokens` is the same engine-resolved KV limit that `/v1/models`
@@ -200,15 +214,8 @@ impl Usage {
     }
 
     pub(crate) fn with_budget(mut self, counter: &crate::glimmer_budget::Counter) -> Self {
-        if let Some(budget) = counter {
-            let (used, segments) = budget.counts();
-            self.completion_tokens_details = Some(CompletionTokensDetails {
-                reasoning_tokens: used,
-                thinking_budget: Some(budget.limit),
-                reasoning_segments: Some(segments),
-                thinking_budget_hit: Some(used >= budget.limit),
-                thinking_budget_enforced: Some(used <= budget.limit),
-            });
+        if let Some(details) = CompletionTokensDetails::from_budget(counter) {
+            self.completion_tokens_details = Some(details);
         }
         self
     }

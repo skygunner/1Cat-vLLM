@@ -93,3 +93,73 @@ fn usage_distinguishes_natural_close_and_exhaustion() {
         })
     );
 }
+
+#[test]
+fn responses_usage_exposes_same_budget_details_as_chat() {
+    use crate::openai_types::Usage;
+    use crate::responses::ResponseUsage;
+    let m = Arc::new(mask(2));
+    commit(&m, &[0, 1, 2, 3, 4]);
+    let counter = Some(m.clone());
+    let chat = serde_json::to_value(Usage::with_cache(3, 0, 15).with_budget(&counter)).unwrap();
+    let resp =
+        serde_json::to_value(ResponseUsage::with_cache(3, 0, 15).with_budget(&counter)).unwrap();
+    assert_eq!(
+        resp["output_tokens_details"],
+        chat["completion_tokens_details"]
+    );
+    assert_eq!(
+        resp["output_tokens_details"],
+        serde_json::json!({
+            "reasoning_tokens":1,"reasoning_segments":1,"thinking_budget":2,
+            "thinking_budget_hit":false,"thinking_budget_enforced":true
+        })
+    );
+    commit(&m, &[5, 6, 0, 1, 2, 3, 4]);
+    let hit =
+        serde_json::to_value(ResponseUsage::with_cache(3, 0, 15).with_budget(&counter)).unwrap();
+    assert_eq!(hit["output_tokens_details"], chat_details_exhausted(&m));
+}
+
+fn chat_details_exhausted(m: &Arc<GlimmerBudget>) -> serde_json::Value {
+    use crate::openai_types::Usage;
+    serde_json::to_value(Usage::with_cache(3, 0, 15).with_budget(&Some(m.clone()))).unwrap()
+        ["completion_tokens_details"]
+        .clone()
+}
+
+#[test]
+fn responses_terminal_events_report_budget_details() {
+    use crate::parsers::{OutputStreamParser, ParserFamily};
+    use crate::responses::ResponsesStreamDriver;
+    use onecat_engine::FinishReason;
+    use serde_json::Value;
+    let m = Arc::new(mask(2));
+    commit(&m, &[0, 1, 2, 3, 4]);
+    let expected = serde_json::json!({
+        "reasoning_tokens":1,"reasoning_segments":1,"thinking_budget":2,
+        "thinking_budget_hit":false,"thinking_budget_enforced":true
+    });
+    for (finish, event, status) in [
+        (FinishReason::Stop, "response.completed", "completed"),
+        (FinishReason::Length, "response.incomplete", "incomplete"),
+    ] {
+        let parser = OutputStreamParser::new(ParserFamily::Qwen, false, false, false);
+        let mut driver = ResponsesStreamDriver::new("resp".into(), "model".into(), 1, 3, parser);
+        driver.budget = Some(m.clone());
+        let events = driver.push_token("ok", Some(finish), 3, 5);
+        assert_eq!(events.last().unwrap().0, event);
+        let v: Value = serde_json::from_str(&events.last().unwrap().1).unwrap();
+        assert_eq!(v["response"]["status"], status);
+        assert_eq!(v["response"]["usage"]["output_tokens_details"], expected);
+    }
+    let parser = OutputStreamParser::new(ParserFamily::Qwen, false, false, false);
+    let mut plain = ResponsesStreamDriver::new("resp".into(), "model".into(), 1, 3, parser);
+    let events = plain.push_token("ok", Some(FinishReason::Stop), 3, 5);
+    let v: Value = serde_json::from_str(&events.last().unwrap().1).unwrap();
+    assert!(
+        v["response"]["usage"]
+            .get("output_tokens_details")
+            .is_none()
+    );
+}

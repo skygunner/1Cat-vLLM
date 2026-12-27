@@ -41,7 +41,9 @@ use crate::openai::{
     SamplingInput, SamplingValidationInput, build_sampling_params_with_defaults,
     resolve_openai_thinking_controls, validate_sampling_input,
 };
-use crate::openai_types::{StopParam, inject_constraint_instruction, openai_error};
+use crate::openai_types::{
+    CompletionTokensDetails, StopParam, inject_constraint_instruction, openai_error,
+};
 use crate::otel::ActiveRequestSpan;
 use crate::parsers::{
     OutputStreamParser, ParsedOutput, ToolParamSchemaIndex, collect_parsed_events,
@@ -119,6 +121,8 @@ pub struct ResponseUsage {
     pub total_tokens: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_tokens_details: Option<InputTokensDetails>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens_details: Option<CompletionTokensDetails>,
 }
 
 impl ResponseUsage {
@@ -130,7 +134,13 @@ impl ResponseUsage {
             input_tokens_details: Some(InputTokensDetails {
                 cached_tokens: cached_tokens.min(input_tokens),
             }),
+            output_tokens_details: None,
         }
+    }
+
+    pub(crate) fn with_budget(mut self, counter: &crate::glimmer_budget::Counter) -> Self {
+        self.output_tokens_details = CompletionTokensDetails::from_budget(counter);
+        self
     }
 }
 
@@ -558,7 +568,7 @@ pub async fn responses_handler(
         Ok(m) => m,
         Err(err) => return responses_bad_request(guard, err),
     };
-    let (token_mask, _) = state.budget_mask(
+    let (token_mask, budget) = state.budget_mask(
         base_mask,
         state
             .ops
@@ -590,7 +600,7 @@ pub async fn responses_handler(
             ResponseStoreCommit::new(scope, resp_id.clone(), conversation_turns)
                 .with_items(storable_items)
         });
-        let driver = ResponsesStreamDriver::new(
+        let mut driver = ResponsesStreamDriver::new(
             resp_id.clone(),
             model,
             created_at,
@@ -606,6 +616,7 @@ pub async fn responses_handler(
         .with_previous_response_id(resolved_prev_id)
         .with_store(should_store)
         .with_strict_constraint(constraint);
+        driver.budget = budget;
         let mut resp = stream_responses_sse(
             handle,
             guard,
@@ -697,6 +708,7 @@ pub async fn responses_handler(
         completion_tokens,
     );
     body.previous_response_id = resolved_prev_id;
+    body.usage = body.usage.with_budget(&budget);
     body.timings = timings;
     let resp_id_hdr = resp_id.clone();
     let commit = should_store.then(|| {
