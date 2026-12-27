@@ -169,3 +169,78 @@ pool reservations, so the samples do not measure per-token codec storage costs.
 Local reproduction uses `build/p12diag/p0/cold65/run65.sh` and the existing
 private retrieval fixtures. See `summary-all.tsv`, `divergence.tsv` and each
 tokenization summary in the same directory.
+
+### Sliding-window attention at logical token 208
+
+The earlier probe sampled Q **before** QK normalization and RoPE and the output
+**after** sigmoid gating. To inspect the actual attention boundary, Pi-Bolt
+instrumented the D128 CUDA launcher in a local copy. This experiment retains the
+wider GEMM split-K control above. The new probe reproduced both previous target
+ID sequences exactly with normal attention dispatch.
+
+Compare B's row 208 with row 0 of its 70-row suffix after A. On **each** rank,
+post-RoPE Q (16 × 128 FP16 elements) and all visible K, V and FP32 scales at
+logical positions 0 through 208 were byte-identical. The two block tables mapped
+the sequences to different physical pages. Compare by logical position.
+
+| History | Query tiles | SWA partitions | Layer 0 pre-gate bytes differing from B, ranks 0 / 1 | Target length | First generated difference vs B |
+|---|---:|---:|---:|---:|---:|
+| B | 35 | 2 | 0 / 0 | 403 | — |
+| A+B | 9 | 4 | 218 / 106 | 408 | 168 |
+| A+B with matched SWA | 9 | 2 | 0 / 0 | 381 | 243 |
+
+With 96 keys per tile the two partitions grouped visible keys as 192 + 17.
+Four partitions grouped them as 96 + 96 + 17 with an empty fourth partition.
+The maximum absolute pre-gate differences were 0.0004883 and 0.0009766.
+Matching the partition count eliminated those differences across all 4096 bytes
+per rank at this position. This identifies a source of rounding sensitivity
+without establishing which result is closer to a high-precision reference.
+
+The isolated control selected two partitions for all 39 sliding layers at KV
+length 278 on both ranks. The layer-0 conclusion comes from direct tensor
+comparison. The change in generated IDs cannot be attributed to that layer
+alone. On rank 0 all 272 packed layer-0 rows matched, but 18 layer-1 rows
+differed starting at 208. A later first difference does not establish higher
+accuracy. No shape-specific control belongs in the production policy.
+
+Local evidence under `build/p12diag/p0/swac/` includes the instrumented source,
+build commands and per-device dumps. From that directory run
+`node swac_cmp.js runB runAB` and `node swac_cmp.js runB runABctl`.
+
+### Independent numerical reference
+
+Pi-Bolt replayed the dumped inputs with CPU double precision using
+`node build/p12diag/p0/ref208/oracle.js`. For each of the 16 heads per rank,
+dequantize each stored INT8 vector with its own FP32 scale, compute the 209
+dot products with the post-RoPE query, scale by `3.87 / sqrt(128)`, subtract
+the maximum before softmax, then take the weighted sum of values.
+
+| Rank | RMS error, 2 partitions | RMS error, 4 partitions | Max absolute error, either | Closer to reference, 2 / 4 / tie |
+|---|---:|---:|---:|---:|
+| 0 | 1.7554e-4 | 1.7562e-4 | 2.0822e-3 | 47 / 62 / 1939 |
+| 1 | 2.6766e-4 | 2.6772e-4 | 3.6523e-3 | 28 / 25 / 1995 |
+
+Neither grouping consistently wins element by element. This comparison holds
+the already quantized inputs fixed. It cannot measure error introduced when
+the original KV was quantized or predict task accuracy.
+
+### Direct Push control
+
+Keep the matched SWA control and disable the Direct Push mailbox only for the
+70-row pass in an isolated Rust build. Both ranks logged `direct_push=false`
+and `split_rows=true` for that pass. The 215- and 779-row passes retained the
+mailbox. The same target still hit 272 tokens. Layer-0 pre-gate output at
+position 208 still matched B on both devices.
+
+| A+B policy, wider GEMM control active | Rank 0 layer-1 prefix rows differing from B | Target length | First differing token vs B (1-based) |
+|---|---:|---:|---:|
+| Natural SWA | 64 | 408 | 168 |
+| Matched SWA | 18 | 381 | 243 |
+| Matched SWA, Direct Push off for 70 rows | 61 | 370 | 223 |
+
+The first layer-1 difference remains at row 208. Disabling the mailbox can
+also change projection dispatch, so this does not identify a communication
+error. Compare local output projections, their TP sum, post-attention
+normalization, residual and MLP outputs at the same logical row before
+changing either policy. The original probe source and executable were
+restored. Local evidence is in `build/p12diag/p0/dp70/` and `build/p12diag/dp70ab.log`.
