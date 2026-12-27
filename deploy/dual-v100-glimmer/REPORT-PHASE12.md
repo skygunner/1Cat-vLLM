@@ -78,9 +78,64 @@ Ten synthetic math prompts, 160 generated IDs each. Base differed on prompt 6 at
 
 Final build median decode was 191.90. Single short series, mixed prefix hits, no peak VRAM measurement. The separate 403-token candidate replay decoded at 182.87 tokens/s versus plain 80.75. Do not extrapolate to long prefill.
 
-## Next decisions
+## Priorities entering P0
 
 1. P0 isolate INT8 history drift by comparing restored pages, scales, SWA state and first differing layer under equal chunk boundaries. Record raw verification candidates and rejected-page ownership. Keep the production baseline pending review.
 2. P0 separate the repetitive retrieval failure from termination, prompt structure and cache shape. Hold maximum output fixed across budgets. Compare matched positions in varied text before a near-limit run.
 3. P1 harden structured output and multi-turn phase replay, then expand isolation tests to cancellation, concurrent tools and another model family.
 4. P2 measure long prefill, append, decode and peak VRAM on the accepted baseline. Revisit D128, NVFP4 unpack, concurrency and vision only after correctness gates.
+
+## P0 follow-up on 2026-12-28
+
+Pi-Bolt ran isolated probes on the same V100 pair and Codex reviewed the evidence. The source baseline was `c0c2e4f712`. All experiments used loopback endpoints. The model, production executable, deployed backend, scoring rules and official results were unchanged. Local diagnostic files are under ignored `build/p12diag/p0/`. The GPU probes synchronize and dump tensors. Their latency is unsuitable for benchmarking.
+
+### Scheduler ownership
+
+The CPU regression in `a118419a9a` starts a Muse-Glimmer sequence with 272 reused tokens and 14 new tokens. A seven-draft round needs a nineteenth page. Rejecting all drafts retains 287 tokens and returns that page. The next round completes the eighteenth page. After cancellation the next request reuses exactly 288 tokens. This tests scheduler accounting independently of device memory. Pi-Bolt ran the scheduler suite (200 passed), the MTP filter (41 passed, overlapping coverage), rustfmt and engine Clippy with warnings denied.
+
+### Prefix provenance
+
+Use the 64K INT8 setup above. Start each history on a fresh server. History B computes all 278 prompt rows together. In A+B, B reuses 208 tokens from A and computes the remaining 70. Both then submit the same target and hit 272 tokens, leaving 779 rows. The two 272-token prefixes therefore have different computation histories even when page counts agree.
+
+On TP rank 0, compare the prefix by logical token and layer before the target writes its suffix. Each sampled KV row contains 128 K bytes, 128 V bytes and two FP32 scales. The first 208 rows match in all 52 layers. Layer 0 first differs at zero-based position 211. Five rows have different scale fields, seven bytes in total. On the target suffix the nine sampled Q, gate, K and V rows agree in layer 0. The first measured difference on those rows is the attention output. Layer 1 already has different newly written KV at every sampled suffix row. In each history all 39 sliding-window layer snapshots at length 272 match their own restored bytes. This rules out changes during those measured copies. It does not cover every rank, long ring wrap or every speculative write.
+
+### Isolating the first difference
+
+The five affected layer-0 positions are 211, 225, 257, 263 and 269. The INT8 codes themselves match. The maximum absolute dequantized difference is 0.000212. At the identical 779-row target suffix, layer-0 attention differs at eight of nine sampled rows, reaching 0.000488 in absolute value. This is an observed propagation path, not a bound on end-to-end error.
+
+The local QKVG projection has 4352 output columns and a reduction dimension of 6656. These dimensions matter when selecting a kernel. The instrumented tiled HMMA launch logged 278 rows with a 64-row tile and one K partition, versus 70 rows with an 80-row tile and four K partitions. Splitting K changes the grouping of partial sums. In an isolated library we forced only the matching projection shape to one partition. The two histories then agreed across the entire layer-0 prefix on rank 0. Layer 1 still differed. Output lengths were 403 and 328, so the projection-only change did not restore parity. No production policy was changed.
+
+At position 208 during the two prefills of B, both controls gave equal layer-0 Q, gate, K and V on rank 0. The measured layer-0 attention outputs still differed by up to 0.000122 in absolute value.
+
+We then forced one K partition for every tiled HMMA launch with at least 41 rows in the isolated NVFP4 translation unit. Other kernels retained their normal dispatch. The first layer-1 byte difference in the 272-row prefix was in the K scale at position 208. The wider change also failed to restore parity.
+
+| Diagnostic policy | Layer 0 prefix on rank 0 | Layer 1 prefix | First differing generated token (1-based) | Tokens B / A+B |
+|---|---|---|---:|---:|
+| Normal dispatch | Five K scales differ | Different | 168 | 403 / 360 |
+| QKVG shape only, split-K 1 | Equal | Different | 175 | 403 / 328 |
+| Wider tiled HMMA control, split-K 1 | Equal | Different | 168 | 403 / 408 |
+
+An overlapping GPU startup failed for lack of memory and was excluded. The successful rerun used idle devices. Local handoffs are in `p0/kv.md`, `p0/pin.md` and `p0/allpin.md` under the diagnostic directory. Private inputs and diagnostic builds are excluded from Git.
+
+### Retrieval at a fixed token position
+
+Temperature 0, seed 42, maximum output 768, TP2, INT8 KV, concurrency 1, 192K total limit, chunk 4096, dynamic K up to 7 and graphs off. The repeated and varied long requests each tokenize to exactly 131247 tokens with the target at zero-based token index 65692. The answer check requires the exact requested value. No generated action was executed.
+
+| Input | KV hit | Reasoning limit | Generated | Finish | Exact | TTFT |
+|---|---:|---:|---:|---|---|---:|
+| Repeated 32943 | 144 | 64 | 76 | stop | yes | 11.68 s |
+| Repeated 65711 | 16528 | 64 | 768 | length | no | 19.45 s |
+| Repeated 131247 | 0 | 64 | 379 | stop | no | 57.32 s |
+| Same request, warm | 131232 | 64 | 413 | stop | no | 23.45 ms |
+| Same input, warm | 131232 | 512 | 768 | length | no | 23.89 ms |
+| Varied 131247 | 0 | 64 | 76 | stop | yes | 59.19 s |
+| Repeated 131247, whole D128 | 0 | 64 | 657 | stop | no | 57.84 s |
+
+The two warm budgets share 67 generated IDs before diverging. The 64-budget cold and warm generations diverge at token 23. The cold 128K cases show that total-output truncation alone cannot explain the retrieval failure. The smaller cases have different cache hit counts, so they cannot locate a sharp length threshold.
+
+For the cold repeated input, library A (`14f61b20e0b2`) logged 832 P8 selections. Library B (`0ef22fe35722`) forced whole attention for all 858 eligible long global calls, including 26 that used generic scheduling in A. Eligibility requires causal INT8 GQA16, one local KV head, block size 16, no window, KV length at least 65536 and query rows 1792, 2304 or 4096. The final short chunk retains its normal dispatch. A and B diverged at generated token 124. Both failed exact retrieval. Cold prefill measured 2290 and 2269 tokens/s respectively in one instrumented run each. These observations do not justify disabling the production split policy or attributing the failure solely to model behavior.
+
+### Remaining P0 checks
+
+1. With the QKVG control active, compare logical position 208 during the 70-row and 278-row prefills of B. Verify Q and the full visible K/V range on both ranks before comparing pre-gate sliding-window attention and its reduction order. This short case is separate from long global D128 dispatch.
+2. Vary repetition at fixed length and target position. Add a cold 65711-token control and compare FP16 KV where it fits. Keep exact retrieval and termination as separate measurements.
