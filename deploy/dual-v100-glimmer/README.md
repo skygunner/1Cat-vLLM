@@ -3,7 +3,8 @@
 This guide covers the local SM70 deployment. [REPORT.md](REPORT.md) records
 Phase 1. [REPORT-PHASE2.md](REPORT-PHASE2.md) records the 256K profile and
 its measured limits. [Phase 3](REPORT-PHASE3.md) records the newer runtime,
-short-request checks and experimental branches.
+short-request checks and experimental branches. [Phase 12](REPORT-PHASE12.md)
+covers protocol and greedy verification experiments.
 
 ## Hardware scope and source history
 
