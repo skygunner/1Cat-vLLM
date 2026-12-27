@@ -509,7 +509,7 @@ pub async fn anthropic_messages_handler(
     if let Some(ref c) = constraint {
         finalize_structured_content(
             c,
-            &mut parsed.content,
+            &mut parsed,
             "anthropic output_config.format validation warning",
         );
     }

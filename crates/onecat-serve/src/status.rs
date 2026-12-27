@@ -21,6 +21,7 @@ use crate::anthropic::{
 };
 use crate::grammar::{StructuredConstraint, validate_json_response};
 use crate::metrics::ServeMetrics;
+use crate::parsers::ParsedOutput;
 use crate::vision_input;
 
 /// Structured context-length validation failure returned before engine admission.
@@ -530,14 +531,16 @@ pub(crate) fn extract_validated_non_strict_json(raw: &str) -> &str {
 /// precision (integers > `u64::MAX`, integers < `i64::MIN`, high-precision decimals, exponents).
 pub(crate) fn finalize_structured_content(
     constraint: &StructuredConstraint,
-    content: &mut String,
+    parsed: &mut ParsedOutput,
     warn_context: &'static str,
 ) {
-    match validate_json_response(constraint, content) {
+    match validate_json_response(constraint, &parsed.content) {
         Ok(_) if constraint.kind.is_json() && !constraint.is_strict() => {
-            let clean = extract_validated_non_strict_json(content);
-            if clean.len() != content.len() {
-                *content = clean.to_string();
+            let clean = extract_validated_non_strict_json(&parsed.content);
+            if clean.len() != parsed.content.len() {
+                // Rewritten content invalidates the UTF-8 byte offsets in phases.
+                parsed.phases.clear();
+                parsed.content = clean.to_string();
             }
         }
         Ok(_) => {}
@@ -703,98 +706,81 @@ mod tests {
         let json_obj = JsonSchemaCompiler::compile(&ResponseFormat::JsonObject)
             .unwrap()
             .unwrap();
-        let loose_int = JsonSchemaCompiler::compile(&ResponseFormat::JsonSchema {
-            json_schema: Some(Box::new(JsonSchemaSpec {
-                name: "ledger".to_string(),
+        let ledger = |ty: &str, strict: bool| {
+            JsonSchemaCompiler::compile(&ResponseFormat::JsonSchema {
+                json_schema: Some(Box::new(JsonSchemaSpec {
+                    name: "ledger".to_string(),
+                    description: None,
+                    schema: json!({
+                        "type": "object",
+                        "properties": {"ref": {"type": ty}},
+                        "required": ["ref"],
+                        "additionalProperties": false
+                    }),
+                    strict,
+                })),
+                name: None,
                 description: None,
-                schema: json!({
-                    "type": "object",
-                    "properties": {"ref": {"type": "integer"}},
-                    "required": ["ref"],
-                    "additionalProperties": false
-                }),
-                strict: false,
-            })),
-            name: None,
-            description: None,
-            schema: None,
-            strict: None,
-        })
-        .unwrap()
-        .unwrap();
-        let strict_int = JsonSchemaCompiler::compile(&ResponseFormat::JsonSchema {
-            json_schema: Some(Box::new(JsonSchemaSpec {
-                name: "ledger".to_string(),
-                description: None,
-                schema: json!({
-                    "type": "object",
-                    "properties": {"ref": {"type": "integer"}},
-                    "required": ["ref"],
-                    "additionalProperties": false
-                }),
-                strict: true,
-            })),
-            name: None,
-            description: None,
-            schema: None,
-            strict: None,
-        })
-        .unwrap()
-        .unwrap();
-        let loose_num = JsonSchemaCompiler::compile(&ResponseFormat::JsonSchema {
-            json_schema: Some(Box::new(JsonSchemaSpec {
-                name: "ledger".to_string(),
-                description: None,
-                schema: json!({
-                    "type": "object",
-                    "properties": {"ref": {"type": "number"}},
-                    "required": ["ref"],
-                    "additionalProperties": false
-                }),
-                strict: false,
-            })),
-            name: None,
-            description: None,
-            schema: None,
-            strict: None,
-        })
-        .unwrap()
-        .unwrap();
+                schema: None,
+                strict: None,
+            })
+            .unwrap()
+            .unwrap()
+        };
+        let loose_int = ledger("integer", false);
+        let strict_int = ledger("integer", true);
+        let loose_num = ledger("number", false);
+        let parsed_with = |raw: &str| ParsedOutput {
+            content: raw.to_string(),
+            phases: vec![(7, "phase")],
+            ..Default::default()
+        };
 
-        // > u64::MAX, < i64::MIN, and > 2^53 integers stay byte-for-byte exact.
+        // > u64::MAX, < i64::MIN, and > 2^53 integers stay byte-for-byte exact, phases intact.
         for raw in [
             r#"{"ref":18446744073709551617}"#,
             r#"{"ref":-9223372036854775809}"#,
             r#"{"ref":9007199254740993}"#,
         ] {
             for c in [&json_obj, &loose_int, &strict_int] {
-                let mut content = raw.to_string();
-                finalize_structured_content(c, &mut content, "test");
-                assert_eq!(content, raw);
+                let mut parsed = parsed_with(raw);
+                finalize_structured_content(c, &mut parsed, "test");
+                assert_eq!(parsed.content, raw);
+                assert_eq!(parsed.phases, vec![(7, "phase")]);
             }
         }
 
         // High-precision decimals, exponents, and nested arrays/objects stay byte-for-byte exact.
         let long_dec = r#"{"ref":392767522107398.7500031}"#;
         for c in [&json_obj, &loose_num] {
-            let mut content = long_dec.to_string();
-            finalize_structured_content(c, &mut content, "test");
-            assert_eq!(content, long_dec);
+            let mut parsed = parsed_with(long_dec);
+            finalize_structured_content(c, &mut parsed, "test");
+            assert_eq!(parsed.content, long_dec);
+            assert_eq!(parsed.phases, vec![(7, "phase")]);
         }
 
         let nested = r#"{"outer":{"ids":[18446744073709551617,-9223372036854775809],"vals":[392767522107398.7500031,1.234567890123456789e-25],"quoted":"73194681231709123344"}}"#;
-        let mut nested_out = nested.to_string();
+        let mut nested_out = parsed_with(nested);
         finalize_structured_content(&json_obj, &mut nested_out, "test");
-        assert_eq!(nested_out, nested);
+        assert_eq!(nested_out.content, nested);
+        assert_eq!(nested_out.phases, vec![(7, "phase")]);
 
         // Non-strict markdown fence is stripped while still preserving all numeric digits.
-        let mut fenced = "```json\n{\"ref\":18446744073709551617}\n```".to_string();
+        let mut fenced = parsed_with("```json\n{\"ref\":18446744073709551617}\n```");
         finalize_structured_content(&json_obj, &mut fenced, "test");
-        assert_eq!(fenced, r#"{"ref":18446744073709551617}"#);
+        assert_eq!(fenced.content, r#"{"ref":18446744073709551617}"#);
+        assert!(fenced.phases.is_empty());
 
-        // Invalid/truncated JSON is left untouched cleanly.
-        let mut bad = r#"{"ref":18446744073709551617"#.to_string();
+        // Non-strict surrounding whitespace is stripped; phases no longer index rewritten bytes.
+        let mut padded = parsed_with("  {\"ref\":18446744073709551617}  ");
+        finalize_structured_content(&json_obj, &mut padded, "test");
+        assert_eq!(padded.content, r#"{"ref":18446744073709551617}"#);
+        assert!(padded.phases.is_empty());
+
+        // Invalid/truncated JSON is left untouched cleanly, phases intact.
+        let mut bad = parsed_with(r#"{"ref":18446744073709551617"#);
         finalize_structured_content(&json_obj, &mut bad, "test");
-        assert_eq!(bad, r#"{"ref":18446744073709551617"#);
+        assert_eq!(bad.content, r#"{"ref":18446744073709551617"#);
+        assert_eq!(bad.phases, vec![(7, "phase")]);
     }
 }

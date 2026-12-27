@@ -684,15 +684,7 @@ pub async fn responses_handler(
             .as_ref()
             .is_some_and(|c| c.is_strict() && validate_json_response(c, &parsed.content).is_err());
     if let Some(ref c) = constraint {
-        let before = parsed.content.len();
-        finalize_structured_content(
-            c,
-            &mut parsed.content,
-            "responses text.format validation warning",
-        );
-        if parsed.content.len() != before {
-            parsed.phases.clear();
-        }
+        finalize_structured_content(c, &mut parsed, "responses text.format validation warning");
     }
     let stop_incomplete =
         (had_truncated_tool_call || stop_truncated_strict).then_some("stop_sequence");
