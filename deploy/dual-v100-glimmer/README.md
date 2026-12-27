@@ -169,10 +169,11 @@ Use `reasoning_effort` to change the template strength and
 budget of zero removes the default budget. Glimmer maps disabled thinking
 to low effort, so some reasoning may still appear.
 
-The budget controls generation steps in the reasoning phase. Nonstreaming
-usage re-tokenizes the parsed reasoning text. On the tested Glimmer
-prompt, budgets 8, 16 and 32 yielded reported counts 12, 20 and 36.
-Do not assume a fixed offset or an exact usage ceiling.
+For single-choice Glimmer Chat Completions with a positive thinking budget,
+all reasoning segments share one limit. Streaming and nonstreaming responses
+count committed reasoning body tokens in `usage.completion_tokens_details`.
+Check `reasoning_tokens`, `reasoning_segments` and `thinking_budget_hit` there.
+For streamed usage, set `stream_options.include_usage` to `true`.
 
 ## Endpoint and shutdown
 
