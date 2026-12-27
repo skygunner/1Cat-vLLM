@@ -298,6 +298,42 @@ cargo clippy --manifest-path crates/Cargo.toml --locked -p onecat-serve --all-ta
 Local fixtures, saved protocol checks, normalization comparisons and
 short-budget captures are in `build/p12diag/p0/{capi,usage,fc2}/`.
 
+### Strict JSON can contain a wrong answer
+
+Freeze two separate tasks based on real sources in `crates/onecat-plan`
+at `50011b124e`. Supply only the implementation before the test module.
+Use strict integer fields with no answer constants in the schema. Do not
+run generated code. Keep the original 512-token scores. For a second run
+on the baseline library, check that deleting `thinking_token_budget` from
+each pair of request objects makes them identical. Use 896 in the second
+run, keeping total output at 1024, seed 42, high effort and temperature 0.
+Use the same order on fresh servers. Each request missed the cache fully.
+
+- Chat, 5219 input tokens. Calculate prefix state slots and bytes for
+  4 MiB slots with 2048 MiB free, a 2016 MiB KV reserve, batch limit 32,
+  prefix caching enabled and ratio 0.5. The reserve leaves 32 MiB, so
+  the expected result is 8 slots and 33554432 bytes.
+- Responses, 1997 input tokens. Calculate the tail and ring counts for
+  window 2049, chunk 4096 and block size 16. Use one INT8 KV head of
+  dimension 128 for bytes per visit. The result is 130 tail blocks,
+  386 ring blocks and 4224 bytes per block, including scales.
+
+| Library | Limit | Chat reasoning / output | Chat slots / bytes | Responses reasoning / output | Exact |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 512 | 512 / 534 | 0 / 0 | 512 / 536 | 1/2 |
+| Group | 512 | 512 / 534 | 0 / 0 | 512 / 536 | 1/2 |
+| Baseline | 896 | 896 / 920 | 8 / 33554432 | 518 / 542 | 2/2 |
+
+All six responses were valid and complete. Both modes kept thinking
+out of the final JSON. Chat inference time on the baseline increased
+from 8.517 to 13.405 seconds. The visible calculation changed even
+though the format checks stayed green. The other calculation needed
+only six extra reasoning tokens before ending naturally. The two tasks
+use different APIs and do not compare the APIs against one another.
+This intervention cannot explain all historical score variation or
+establish an optimal default budget. The frozen sources, strict scoring
+and timings are in `build/p12diag/p0/{realcode,reason}/`.
+
 ## C · Long-context check on the selected build
 
 The group library failed the cross-boundary and short-performance gates.
