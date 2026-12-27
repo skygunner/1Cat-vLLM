@@ -16,11 +16,10 @@ cmake -S csrc/sm70 -B build/cpp -G Ninja \
   -DCMAKE_CXX_COMPILER=/usr/bin/g++-13 \
   -DCUDAToolkit_ROOT="${CUDA_HOME}"
 cmake --build build/cpp -j 8
-ctest --test-dir build/cpp --output-on-failure || \
-  printf 'WARNING: some CTest failures (known: test_qwen4_v41_inkling needs libnccl.so.2, absent on this host)\n' >&2
+ctest --test-dir build/cpp --output-on-failure
 
 export ONECAT_SM70_LIB_DIR="${ONECAT_REPO_ROOT}/build/cpp"
 cargo build --manifest-path crates/Cargo.toml --release --locked --bin onecat -j 8
 "${ONECAT_BIN}" doctor
-"${ONECAT_BIN}" audit-ptx "${SM70_LIB}" --strict || true
+"${ONECAT_BIN}" audit-ptx "${SM70_LIB}" --strict
 printf 'built %s\n      %s\n' "${ONECAT_BIN}" "${SM70_LIB}"

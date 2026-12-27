@@ -145,16 +145,16 @@ int main() {
   OK(cudaGetDeviceCount(&gpus));
   if (gpus < 4) {
     std::puts("SKIPPED: needs four GPUs");
-    return 0;
+    return 77;
   }
   Rank ranks[4];
   OnecatSession sess[4];
   OnecatComm comms[4] = {};
   for (int r = 0; r < 4; ++r) ST(onecat_session_create(r, &sess[r]));
-  if (onecat_comm_create_local_p2p(sess, 4, comms) != ONECAT_OK ||
-      !onecat_comm_has_nvlink_p2p(comms[0])) {
+  ST(onecat_comm_create_local_p2p(sess, 4, comms));
+  if (!onecat_comm_has_nvlink_p2p(comms[0])) {
     std::puts("SKIPPED: needs NVLink");
-    return 0;
+    return 77;
   }
   Meeting meeting(4);
   std::mutex counting;
