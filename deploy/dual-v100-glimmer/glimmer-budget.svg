@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 418" role="img" aria-labelledby="title desc">
+  <title id="title">Glimmer reasoning tokens with the budget set to 128</title>
+  <desc id="desc">On dual V100 with dynamic DFlash2, ordinary requests dropped from 130 to 128 reasoning tokens. Under a biased re-entry probe they dropped from 375 to 128.</desc>
+  <rect width="920" height="418" rx="16" fill="#101d30"/>
+  <g font-family="system-ui,sans-serif" fill="#f1f5ff">
+    <text x="36" y="47" font-size="25" font-weight="700">Glimmer 1.5 30B · Reasoning tokens</text>
+    <text x="36" y="77" font-size="16" fill="#b1c5da">Dual V100 · NVFP4 · TP2 · DFlash2 dynamic K ≤ 7 · 384 output tokens</text>
+    <path d="M224 129V340 M608 129V340 M800 129V340" stroke="#3b5067"/>
+    <g font-size="14" text-anchor="middle" fill="#afc3d8">
+      <text x="224" y="117">0</text>
+      <text x="416" y="117" fill="#9ff5dd" font-weight="600">128 budget</text>
+      <text x="608" y="117">256</text>
+      <text x="800" y="117">384</text>
+    </g>
+    <g font-size="18" font-weight="600">
+      <text x="36" y="183">Ordinary</text>
+      <text x="36" y="291">Re-entry probe</text>
+      <text x="36" y="314" font-size="13" fill="#afc3d8">Self recipient bias +16</text>
+    </g>
+    <path d="M224 154h195 M224 266h562.5" stroke="#ffad78" stroke-width="23"/>
+    <path d="M224 191h192 M224 303h192" stroke="#56dfc1" stroke-width="23"/>
+    <path d="M416 126V341" stroke="white" stroke-dasharray="4 4" opacity=".85"/>
+    <g font-size="16" font-weight="700">
+      <text x="431" y="160">130</text><text x="428" y="197">128</text>
+      <text x="799" y="272">375</text><text x="428" y="309">128</text>
+    </g>
+    <g font-size="15">
+      <rect x="224" y="367" width="14" height="14" rx="3" fill="#ffad78"/>
+      <text x="248" y="380">Upstream dda0dd0ef4</text>
+      <rect x="480" y="367" width="14" height="14" rx="3" fill="#56dfc1"/>
+      <text x="504" y="380">Patched 8af0f2880c</text>
+    </g>
+  </g>
+</svg>
