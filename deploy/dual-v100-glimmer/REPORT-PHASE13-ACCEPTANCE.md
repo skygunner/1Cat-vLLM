@@ -160,3 +160,74 @@ For a return to P12 stop the isolated foreground process and use the
 unchanged P12 launcher in its original checkout. Keep the executable
 and CUDA library together. No change to the production profile is
 part of this procedure.
+
+## RC1 trial on two V100 SXM2 16 GB GPUs
+
+The [trial guide](P13-RC1.md) is also the kit's `README.md`. The tag
+`dual-v100-glimmer-p13-rc1` contains the four changes above and the
+trial launcher from `d4b3d45b97`. The engine and kernel trees match
+`1edf88fed6`. W7 remains a separate experimental patch. The P12
+checkout, its default C1 profile, private configuration and binaries
+remain in place.
+
+### Which files ran
+
+The concurrent pilot used the measured executable and SM70 library
+listed above. On the release copies, `patchelf 0.19.3` set the
+executable RUNPATH to `$ORIGIN:$ORIGIN/../lib` and the library RUNPATH
+to `$ORIGIN`. Comparing the pairs byte by byte found 46 and 21 changed
+bytes respectively, all in the original RUNPATH strings. The final
+tests checked the running executable and mapped SM70 library through
+`/proc` for both profiles.
+
+| File | SHA-256 |
+|---|---|
+| `1catrt-glimmer-p13-rc1.tar.gz` | `cb28aef38109ee9e7ea56145347b305d2b7ce9a29ab3823c73679b2b46087886` |
+| `crates/target/release/onecat` | `a5a6d7d532fad5356dad41657ee188736bb73324067941024532cb6d6afbaf47` |
+| `build/cpp/lib1cat_sm70.so` | `72961034e1d7198632f28cb634e627d4c92f2f116be4df2213100f38aef3bfb6` |
+
+From the directory containing the archive, run
+`sha256sum -c 1catrt-glimmer-p13-rc1.tar.gz.sha256`. Extraction into
+a clean directory passed `sha256sum -c SHA256SUMS` for all 16 files.
+A deliberate change to the extracted README blocked startup. The
+archive excludes weights, private configuration, logs and PID files.
+The preinstalled copy links to the local configuration after packaging.
+
+### Short release checks
+
+| Command in kit | Chunk | SWA slots | Pilot peak running | Pilot exact ID matches | Final resident pages | Final KV tokens |
+|---|---:|---:|---:|---:|---:|---:|
+| `bash p13.sh start` | 4,096 | 8 | 2 | 2/2 | 32,853 | 525,648 |
+| `bash p13.sh c4` | 2,560 | 16 | 4 | 4/4 | 33,702 | 539,232 |
+
+For the pilot, send the first two or all four arithmetic requests to
+`/v1/chat/completions` serially and then simultaneously in the same
+process. Use a single user message `Compute EXPR. Reply with only the final integer.`
+with `37 * 43 - 19`, `19 * 23 - 7`, `11 * 17 + 5` and `13 * 13 - 9`.
+Set seed 42, temperature 0, thinking enabled, high effort,
+`thinking_token_budget=256`, `max_tokens=384` and `return_token_ids=true`.
+All answers and complete generated ID sequences matched the serial
+controls. Both runs recorded zero preemptions and 22 speculative batch
+rounds. These short warm requests measure overlap and parity only.
+
+On the final kit, `bash p13.sh status` and authenticated model discovery
+succeeded on loopback ports 8080 (C2) and 18290 (C4). Missing credentials
+returned HTTP 401 on `/v1/models`. For `/v1/responses`, both profiles
+returned `5` for `What is two plus three? Answer with digits only.`
+(seed 42, temperature 0, output limit 128, thinking budget 48). The
+C4 stream also returned `5` and ended with `response.completed`.
+A separate C2 start on port 18289 verified launch arguments. Output
+32,768, thinking 8,192 and high effort were checked as launch defaults.
+Each `bash p13.sh stop` released its port and removed its PID file.
+The original P12 launcher also passed JSON and streaming requests
+on port 18288 with a separate log directory and was stopped.
+
+`bash deploy/dual-v100-glimmer/test-config.sh` passed all 11 profiles.
+Shell syntax and ShellCheck at error severity passed. The packaged ELF
+check passed. The strict PTX audit needs the GPUs visible for backend
+selection. With devices 0 and 1 visible it passed all 2,715 kernels,
+with zero failures and zero local memory.
+
+Both pools reported two full 262,144-token slots. C4 is for shared
+prefixes or smaller sessions. Long-context results above come from
+the engine evaluation. This packaging pass did not repeat those runs.

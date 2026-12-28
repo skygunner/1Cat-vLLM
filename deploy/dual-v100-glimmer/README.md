@@ -1,5 +1,10 @@
 # Dual V100 Muse-Glimmer 1.5 30B NVFP4 deployment (local, SM70)
 
+For the standalone P13 trial see [P13 RC1](P13-RC1.md). Its own launcher
+selects two clients by default and has an option for four clients
+sharing a large prefix. This checkout's standard launcher still selects
+the single-client profile.
+
 This guide covers the local SM70 deployment. [REPORT.md](REPORT.md) records
 Phase 1. [REPORT-PHASE2.md](REPORT-PHASE2.md) records the 256K profile and
 its measured limits. [Phase 3](REPORT-PHASE3.md) records the newer runtime,
