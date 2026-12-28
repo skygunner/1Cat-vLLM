@@ -141,6 +141,87 @@ other decoding paths. The cost of applying these changes through
 verification and decode rules out enabling V. The raw comparison is
 in `build/p13/a06/comparisons.tsv`.
 
+## Reusing edited histories
+
+A cached chat can end a token page later than the point where the next
+edit starts. A 16-token page boundary is reusable only when both global
+KV and its matching sliding-window state are available. An answer of
+39–46 tokens also consumes a state slot. A six-token simulation missed
+that pressure.
+
+For a long hit of at least 8,192 tokens, with eight or more prefix slots,
+allow the existing earlier-page save even if there is no new periodic
+checkpoint. Keep the EOS and turn-boundary checks. If there is room,
+save both pages. With a tight pool, replace only a lone unshared replay
+with the preceding page at low priority. Leave forks, other targets and
+small pools protected. The number of slots and the eviction policy stay
+the same. The additional rule is restricted to tail snapshots.
+
+### Paired HTTP replay
+
+Start a fresh single-client 256K server per binary and sequence.
+Keep the P12 library fixed and change only the scheduler. Use temperature
+0, seed 42, no thinking, non-streaming, a 192-token output limit and
+`return_token_ids=true`. Compare the expected visible retrieval answer
+exactly, require a normal stop and compare every generated ID with P12.
+Verify the templated input lengths with `/tokenize` before generation.
+
+Start with 16,388 or 65,668 tokens, replace the last 16 and append
+1,136 at each of four edits. Each edit grows the request by 1,120.
+The longest common prefix ends four tokens past a page. Thus even the
+best possible page hit leaves 1,140 tokens to process. Repeat the final
+prompt once in the longer sequence, then revisit the first in both.
+
+| First length | Binary | Hits on the four edits | Rows computed | Sum of prefill s | Sum of TTFT s | Sum of HTTP s |
+|---:|---|---|---:|---:|---:|---:|
+| 16,388 | P12 | 16368, 16368, 17488, 18608 | 7,920 | 3.085 | 3.085 | 3.813 |
+| 16,388 | Patched | 16368, 17488, 18608, 19728 | 4,560 | 1.907 | 1.908 | 2.617 |
+| 65,668 | P12 | 65648, 65648, 66768, 67888 | 7,920 | 3.765 | 3.767 | 4.734 |
+| 65,668 | Patched | 65648, 66768, 67888, 69008 | 4,560 | 2.300 | 2.301 | 3.303 |
+
+The patch avoided 3,360 rows per chain. Total prefill time fell by 38.2%
+and 38.9%. The cause is reduced recomputation. New-row throughput did
+not increase. The four edits generated 174 and 163 tokens respectively.
+Measured decode throughput was 240.6 → 246.9 and 169.6 → 163.8 tok/s.
+Each sequence ran once per arm, so neither difference establishes a
+decode trend. Cold prefill took 5.725 → 5.715 and 25.854 → 25.862 s.
+
+All **13/13** patched responses matched P12 token for token. Revisiting
+the first prompt retained 16,384 and 65,664 hits in both arms. There is
+a tradeoff on the immediate exact repeat at length 70,148. Hits fell
+from 70,144 to 70,128, increasing TTFT from 21.45 to 36.30 ms. A workload
+dominated by exact repeats may prefer the original policy. The smallest
+sampled free VRAM across the four launches was 295 MiB on each GPU.
+
+### Regression and reproduction
+
+The CPU test models delayed answer saves. Stock lost edited hits on
+turns 3–5. An early trial also replaced a protected fork at 19,744 with
+19,728. The regression for that case fails if the shared-target guard
+is removed. Both tests now pass, including the prior 3-slot and 8-slot
+131K controls. The engine library passed 360 tests with six ignored,
+and its library Clippy check passed with warnings denied.
+
+```bash
+cargo test --manifest-path crates/Cargo.toml --locked -p onecat-engine --lib tail_snapshot
+cargo clippy --manifest-path crates/Cargo.toml --locked -p onecat-engine --lib -- -D warnings
+```
+
+Local evidence uses executable prefixes `7911e62ffcc3` and `f9eb3521f1c0`.
+The comparison files are `build/p13/b04/compare-{short,holdout}.json`.
+The local runner reuses the fixed P11 retrieval sequence and constructs
+the holdout from record boundaries 6649, 6761, 6873, 6985, 7097, 7097,
+6649 of the P9 input. From the control checkout with these fixtures,
+choose unique output labels on each run.
+
+```bash
+for mode in short holdout
+do
+  bash build/p13/b04/run.sh --bin crates/target/release/onecat --label base2 --mode "$mode"
+  bash build/p13/b04/run.sh --bin build/p13/b08/bin/onecat --label test2 --mode "$mode"
+done
+```
+
 ## Long-context attention
 
 On GPU 1, use causal INT8 D128, 16 query heads, one local KV head,

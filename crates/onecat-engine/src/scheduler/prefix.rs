@@ -1078,9 +1078,9 @@ impl ContinuousScheduler {
             turn_boundary,
         );
         // An edited chat suffix can start one page before replay. Keep a low-priority
-        // SWA tail only with spare slots for all targets and the answer.
+        // SWA tail only with spare slots for all targets and the answer; a long hit with no
+        // periodic target still needs the pool capacity the floor concurrency assumes.
         if self.tail_snapshots
-            && !periodic.is_empty()
             && turn_boundary.is_none()
             && let Some(&replay) = targets.last()
             && prompt_tokens.len() - replay < bs
@@ -1090,13 +1090,20 @@ impl ContinuousScheduler {
             && let Some(prev) = replay.checked_sub(bs)
             && prev > cached_tokens
             && targets.binary_search(&prev).is_err()
-            && self
-                .hybrid_cache
-                .as_ref()
-                .is_some_and(|hc| hc.free_gdn_slots() > targets.len() + 1)
+            && let Some(hc) = self.hybrid_cache.as_ref()
+            && (!periodic.is_empty()
+                || (cached_tokens >= DEFAULT_HYBRID_RETENTION_INTERVAL_TOKENS
+                    && hc.gdn_slot_capacity() >= 8))
         {
-            targets.insert(targets.len() - 1, prev);
-            periodic.push(prev);
+            if hc.free_gdn_slots() > targets.len() + 1 {
+                targets.insert(targets.len() - 1, prev);
+                periodic.push(prev);
+            } else if planned.is_empty() && targets.len() == 1 && periodic.is_empty() {
+                // Tight pool: save the low-priority page before an unshared replay in place of
+                // that replay. An exact repeat then costs one page; evictions are still possible.
+                targets[0] = prev;
+                periodic.push(prev);
+            }
         }
         let shared = SharedCheckpoints::new(planned, turn_boundary, split_boundaries);
         (targets, periodic, shared)

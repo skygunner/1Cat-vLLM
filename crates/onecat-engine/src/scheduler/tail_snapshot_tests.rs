@@ -593,3 +593,64 @@ fn long_window_prompt_reuses_the_block_before_an_edited_suffix_when_slots_allow(
         assert!(saved.tail_saves.iter().any(|s| s.2 == 65_536));
     }
 }
+
+fn rolling_scheduler(slots: usize) -> ContinuousScheduler {
+    let pool = PagedKvPool::new(34_525, 16, true);
+    ContinuousScheduler::new(pool, 1, 1, 4096, 266_240, true, 0, 0, vec![63])
+        .with_hybrid_prefix_cache_kind(1, slots, true)
+        .with_tail_snapshots(true)
+        .with_sparse_checkpoint_policy(
+            SparseCheckpointPolicy::sparse_default()
+                .with_retention_interval(DEFAULT_HYBRID_RETENTION_INTERVAL_TOKENS),
+        )
+}
+
+/// A rolling chat chain: the first prompt is 16_388 tokens, the next four keep all but their last
+/// 16 tokens and append 1_120, the last prompt is the first one again. Each answer is 45 tokens
+/// (39 occasionally), and its tail is left pending for the next request's first step as the engine
+/// does.
+fn rolling_edited_chain(slots: usize, max_tokens: usize) -> Vec<usize> {
+    let mut s = rolling_scheduler(slots);
+    let mut hits = Vec::new();
+    let mut p = prompt(16_388, 3);
+    p[16_385] = 63;
+    let first = p.clone();
+    hits.push(steps(&mut s, 1, p.clone(), max_tokens).cached);
+    for k in 2..=5u64 {
+        p.truncate(p.len() - 16);
+        p.extend(prompt(1_136, 3 + k as i32 * 8));
+        let n = p.len() - 3;
+        p[n] = 63;
+        hits.push(steps(&mut s, k, p.clone(), max_tokens).cached);
+    }
+    hits.push(steps(&mut s, 6, first, max_tokens).cached);
+    hits
+}
+
+#[test]
+fn rolling_edited_suffix_after_long_hits_keeps_a_hit_every_turn_with_eight_slots() {
+    assert_eq!(
+        rolling_edited_chain(8, 45),
+        vec![0, 16_368, 17_488, 18_608, 19_728, 16_384]
+    );
+}
+
+#[test]
+fn a_shared_replay_after_a_long_hit_is_protected_when_the_pool_is_tight() {
+    let mut s = rolling_scheduler(8);
+    let mut p = prompt(16_388, 3);
+    p[16_385] = 63;
+    for t in 1..=3u64 {
+        steps(&mut s, t, p.clone(), 45);
+        p.truncate(p.len() - 16);
+        p.extend(prompt(1_136, 3 + (t as i32 + 1) * 8));
+        let n = p.len() - 3;
+        p[n] = 63;
+    }
+    let replay = ((p.len() - 1) / 16) * 16;
+    let (targets, periodic, shared) =
+        s.plan_hybrid_checkpoints_for_prompt(&p, 16, 18_608, &[replay]);
+    assert_eq!(targets, vec![replay], "{periodic:?}");
+    assert!(periodic.is_empty());
+    assert!(shared.is_fork(replay));
+}
