@@ -1,0 +1,314 @@
+# P13 · Dual V100 numerical and capacity checks
+
+These are isolated experiments on two V100 SXM2 16 GB cards with NVLink.
+The [P12 release](REPORT-PHASE12-ACCEPTANCE.md#production-rollout) is the
+control at `3c2995f213`. Its executable and SM70 library have SHA-256
+prefixes `7911e62ffcc3` and `353f5e1c08f2`. The production profiles remain
+unchanged. Measurements use Muse-Glimmer 1.5 30B NVFP4, TP2, INT8 KV, no
+CUDA graphs, dynamic DFlash2 up to seven steps, prefill chunks of 4096,
+`ONECAT_PARTS_MIN=1537`, eight SWA prefix slots and GPU utilization 0.96
+unless the experiment specifies a change.
+
+## How to read the comparisons
+
+- For projections, compare the same logical rows and the same packed
+  weights. Report FP16 bit differences separately from absolute error.
+  A match on one operator cannot establish model-wide token equality.
+- For appends, count the shared prefix, the aligned reusable prefix, the
+  reported hit and the tokens computed. Measure wall time as well as
+  throughput on misses. A higher miss rate can make a kernel look faster
+  while increasing the time to the first token.
+- For capacity, distinguish the requested sequence limit, the resident
+  pool, active requests and speculative batch rounds. A request includes
+  prompt, reasoning and visible answer within its context limit.
+
+## Tiny NVFP4 projections
+
+### Match the actual projection before changing it
+
+Use Glimmer layer 0, both TP2 weight shards, FP16 activations and a
+single packed NVFP4 QPN2 matrix with K = 6,656. Its four outputs have
+2,048, 2,048, 128 and 128 columns. Load 14,483,456 packed bytes and
+1,810,432 scale bytes per rank from its 1CW manifest. Use the file
+data offset plus tensor offset minus the file's offset within the arena.
+The operator runs on GPU 0 separately for the two weight shards.
+
+The last 15 normalized rows are from the same first and repeat requests
+for short pair 6. The inputs agree byte for byte. For longer matrices,
+prepend synthetic rows from mt19937_64 seed 20261229. Align all comparisons at the end. First
+run 463 rows twice and require identical bits. Check the 15-row suffix
+against both captures. P12 reproduces both the large first-pass tensor
+and the tiny repeat tensor exactly. The two captures differ as follows.
+
+| Rank | Q | Gate | K | V | Different FP16 values / total |
+|---|---:|---:|---:|---:|---:|
+| 0 | 45 | 65 | 1 | 3 | 114 / 65,280 |
+| 1 | 67 | 59 | 6 | 3 | 135 / 65,280 |
+
+Compare each M from 1 through 40 to the corresponding rows in the
+463-row run. At 513, 1,024 and 4,096 compare the last 463 rows on both
+the single-output dense path and the direct GEMM path. The larger paths
+match in all four libraries. Counts below sum M × 4,352 per rank, with
+overlapping suffixes counted once per shape. All outputs were finite.
+
+| Library | Rank 0 differences | Rank 1 differences | Worst absolute error | Shapes with a difference per rank |
+|---|---:|---:|---:|---:|
+| P12 | 8,398 | 9,809 | 0.0078125 | 40 / 40 |
+| P12 tile control | 8,398 | 9,809 | 0.0078125 | 40 / 40 |
+| S | 0 | 0 | 0 | 0 / 40 |
+| U | 0 | 0 | 0 | 0 / 40 |
+
+The [tile control](REPORT-PHASE12-ACCEPTANCE.md) already changed
+large-row reductions, the SwiGLU epilogue and attention. S routes
+eligible single-weight FP16-input projections without a BA side matrix at
+M ≤ 40 through the existing tiled HMMA path with one K partition. U also
+orders the small-row sandwich normalization. Both passed the strict
+SM70 PTX audit. Across 7,137,280 comparisons S eliminated the 18,207
+differences. M = 41 and 56 still use a separate row kernel and still
+differ. Neither control establishes equality for every layer or shape.
+An independent synthetic-weight control also differed at all 40 widths.
+
+Local evidence is in `build/p13/a03/logs`. The first harness allocated
+one byte per 64-bit packed word and failed stream synchronization.
+Its output was discarded. The corrected run uses the byte counts above
+and checks all four captured outputs. No model weights are in this report.
+
+### End-to-end replay
+
+Start a fresh 64K, concurrency-1 process per library. Submit each of the
+six frozen short B requests three times in sequence. First hits are
+0, 0, 48, 48, 48 and 48. Repeats compute 7, 3, 15, 11, 7 and 15 rows.
+Compare all generated IDs and the complete probability objects including
+the top five candidates. The first submission can already have a hit.
+
+| Library | First vs repeat, IDs | First vs repeat, probabilities | Repeat vs repeat, both | Mean warm TTFT ms | Decode tok/s |
+|---|---:|---:|---:|---:|---:|
+| P12 | 5/6 | 0/6 | 6/6 | 17.72 | 411.5 |
+| Tile | 5/6 | 0/6 | 6/6 | 17.49 | 405.5 |
+| S | 4/6 | 0/6 | 6/6 | 39.34 | 179.9 |
+| U | 5/6 | 3/6 | 6/6 | 39.24 | 177.9 |
+
+All 72 requests returned HTTP 200. Timing uses both warm passes of pairs
+1–4 and 6, each with 128 generated IDs. Divide 1,280 by their total
+predicted seconds. Pair 5 remains in the parity counts. It changed at
+token 74 in every arm and ended at 80 or 128 tokens. S also diverged
+at token 74 on pair 6. This differs from the earlier P12 diagnostic
+executable's results. Here all four arms used the same release binary.
+U matched all probabilities for 11 and 15 remaining rows. Its three
+shorter cases still differed at the first token. Applying either control
+throughout decode costs over half its throughput. Keep them isolated.
+
+Local runners and records are `build/p13/a03/src/{build,run}.sh`,
+`build/p13/a04/run.sh`, `a04/comparisons.tsv` and `a04/validation.tsv`.
+The mapped library SHA-256 prefixes are `353f5e1c08f2`, `43de5ff204af`,
+`5ad7507d1488` and `045f4d6cf809`, in table order.
+
+## Long-context attention
+
+On GPU 1, use causal INT8 D128, 16 query heads, one local KV head,
+16-token pages, no sliding window and a 256 MiB workspace. For each
+alternative run control, change, change, control. Use one warmup per
+shape and the median of five CUDA event intervals per run. The table
+adds the times for 1,792 and 2,304 query rows at KV length 262,144,
+averaging the two runs per side. This sum estimates the two launches
+of one global layer. It excludes the rest of the model and TP overlap.
+
+| Change to the P12 kernel | Control ms | Trial ms | Extra time | Same FP16 bits |
+|---|---:|---:|---:|---|
+| Unroll QK by 8, compute shared-memory offsets inline | 136.07 | 140.47 | 3.23% | Yes |
+| Unroll PV by 4 | 136.24 | 146.94 | 7.86% | Yes |
+| Unroll PV by 2 | 136.93 | 149.76 | 9.37% | Yes |
+| Replace the two mask specializations with a runtime branch | 135.85 | 169.36 | 24.67% | No |
+
+We reject all four changes. The first three preserved the output bits
+on the two shapes above, the same query lengths at KV 131,072 and a
+4,096-row control at KV 262,144. The runtime branch changed some values
+on every shape, with peak absolute difference 1.91e-6. No nonfinite
+values were observed. The local repro is
+`bash build/p13/b02/run.sh qk8 pv4 pv2 vis` with its private builds.
+Each run checks the loaded shared object. The original raw records
+are in `build/p13/b02/logs`.
+
+## Concurrent decode and KV capacity
+
+Each global KV page holds 16 tokens. On each rank its 13 global layers
+need `13 × 2 × 16 × (128 + 4) = 54,912` bytes including INT8 scales.
+The 39 sliding layers and drafter use separate rings and saved tails.
+The ranks hold different slices of the same tokens. Use the smaller
+rank capacity once. All resident counts below exclude one dummy page.
+
+| Model input | Concurrency | Prefix slots | Context | Fixed bytes/rank | Usable pages | Shared tokens | Full contexts |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Source | 2 | 8 | 262,144 | 737,430,144 | 32,853 | 525,648 | 2 |
+| Source | 4 | 8 | 247,616 | 929,326,464 | 29,630 | 474,080 | 1 |
+| Existing TP2 pack | 4 | 8 | 262,144 | 929,326,464 | 29,359 | 469,744 | 1 |
+| Source | 4 | 4 | 262,144 | 800,731,008 | 31,700 | 507,200 | 1 |
+
+At concurrency 2 the server reports a planned 33,135 pages. It actually
+allocates 32,854 and exposes 32,853. Two independent 262,144-token
+sequences would require 32,768 pages. The margin of 85 pages is 1,360
+tokens **inside the allocated pool**. Device-wide free memory is a
+different measurement. One active ring adds 385 × 249,216 bytes per rank.
+Each prefix slot adds 129 × 249,216 bytes per rank.
+
+### Short HTTP control
+
+Use temperature 0, seed 42, high reasoning effort, a thinking budget of
+256 and a 384-token output limit. Send different retrieval prompts singly,
+then simultaneously and in reverse order. Read `/v1/1cat/status` before
+and after each group. Subtract the two readings of `speculative.rounds`
+and `speculative.spec_batch_rounds`. Poll `requests.running` during the group.
+
+| Context | Warm requests | Peak running | Sequence rounds | Batch rounds | Pair or group wall time, ms |
+|---:|---|---:|---:|---:|---:|
+| 262,144 | A B | 2 | 39 | 22 | 443.5 |
+| 262,144 | B A | 2 | 39 | 22 | 430.4 |
+| 247,616 | A B C D | 4 | 80 | 22 | 630.2 |
+| 247,616 | D C B A | 4 | 80 | 22 | 614.2 |
+
+Each prompt was 169 tokens and hit 160 on repeat. All these responses
+returned the expected visible answers and the same completion lengths
+as their serial controls. The streaming client recorded request IDs.
+It cannot establish equality of generated token IDs. The serial controls
+had fewer hits, so these timings do not estimate concurrency speedup.
+The first client failed while summarizing an array. The table uses the
+corrected, successful rerun. Local evidence is in
+`build/p13/c01/out-c2-256k-v2` and `build/p13/c01/out-c4-247616`.
+
+The strict source-model launch at concurrency 4 rejected 262,144 before
+weight load with a ceiling of 247,616. The second row in the allocation
+table comes from explicitly asking for that smaller value.
+
+### Strict launch and generated IDs
+
+We repeated the test without streaming to capture every generated token
+ID. All 28 concurrent completions returned the expected answer, stopped
+normally and matched their own serial controls token for token. Each
+warm request hit 160 of 169 prompt tokens. The four serial completions
+contained 93, 110, 93 and 85 tokens. Each row below uses 262,144 as the
+server limit. Counts are per group.
+
+| Input and slots | Requests per group | Groups | Peak running | Sequence rounds | Batch rounds | Group wall time, ms |
+|---|---:|---:|---:|---:|---:|---|
+| Source, 8 | 2 | 2 | 2 | 39 | 22 | 444.0, 443.6 |
+| TP2 pack, 8 | 4 | 3 | 4 | 80 | 22 | 627.0, 622.8, 630.4 |
+| Source, 4 | 4 | 3 | 4 | 80 | 22 | 648.8, 634.1, 628.2 |
+
+P12 source preflight runs before the pack cache lookup. With 6 slots it
+also refused 262,144, reporting a ceiling of 260,768. The explicit TP2
+pack includes DFlash-2, so omit the external draft directory. Holding
+concurrency and the context limit fixed, freeing four prefix slots
+released 128,595,456 bytes per rank and gained 2,341 pages or 37,456
+tokens. This trades away saved histories. Even the larger pool falls
+17,088 tokens short of two independent full contexts at concurrency 4.
+
+Use the serving path for these comparisons. The P12 `plan` command
+uses the graph-enabled reserve and lacks the serving switch
+`--no-cudagraph`. With 8, 6 and 4 slots the plan command reported
+137,872, 151,008 and 164,160 tokens respectively. None of the launches
+used `--no-strict`.
+
+The original local runner below takes a new output label, port, concurrency,
+slots, profile size, context limit and input mode. Each directory contains
+`server.log`, `results.json`, `comparison.json` and `samples.tsv` on success.
+
+```bash
+bash build/p13/c03/run.sh repeat-pack 18234 4 8 256 262144 pack
+bash build/p13/c03/run.sh repeat-s6   18235 4 6 256 262144 raw
+bash build/p13/c03/run.sh repeat-s4   18235 4 4 256 262144 raw
+bash build/p13/c03/run.sh repeat-c2   18236 2 8 256 262144 raw
+```
+
+### Two different long histories in the same allocation
+
+The strict 256K server with concurrency 2 and eight prefix slots kept two
+distinct long histories resident and decoded them together. We prefetched
+the two histories sequentially. The test exercises simultaneous hot
+requests and does not establish simultaneous cold-ingestion throughput.
+
+Use one fresh process. A and B share a six-digit retrieval key and
+196,605 prompt tokens. C has a different key and shares only 149 prompt
+tokens with B. The tokenizer located each key at token index 49,153.
+Temperature is 0, seed 42, high reasoning, thinking budget 64 and
+maximum output 256. B and C each reserve exactly 262,144 positions
+including output. Each actually used 261,888 + 76 = 261,964 positions.
+All **9/9** responses stopped normally with the exact requested key.
+The 76 generated IDs, including reasoning, matched the appropriate serial
+response for every paired request.
+
+| Serial pass | Input tokens | Hit | Newly computed | Prefill s | New tok/s | TTFT s | Decode tok/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A, cold | 196,608 | 0 | 196,608 | 99.793 | 1,970.2 | 99.795 | 71.8 |
+| B, append | 261,888 | 196,592 | 65,296 | 47.897 | 1,363.3 | 47.903 | 70.0 |
+| C, different history | 261,888 | 0 | 261,888 | 147.721 | 1,772.9 | 147.723 | 76.0 |
+
+The B hit is the full common prefix rounded down to a page. Its
+13 unaligned positions explain the extra work beyond the changed suffix.
+Further gains here require faster processing of the new rows.
+
+Every paired prompt hit 261,872 and computed 16 tokens. Poll status every
+150 ms during pairs. Peak running was 2, peak sampled waiting was 0 and
+no preemptions were recorded. Sequence and batch counts are deltas.
+
+| Pair in submission order | TTFT per request, ms | Wall ms | Sequence / batch rounds | Min sampled free pages | Output tok/s incl. TTFT |
+|---|---|---:|---:|---:|---:|
+| B + B | 596.6 / 596.6 | 1,882.3 | 104 / 52 | 16,474 | 80.8 |
+| C + B | 34.0 / 26.2 | 1,406.2 | 105 / 55 | 116 | 108.1 |
+| B + C | 29.3 / 53.0 | 1,400.8 | 105 / 55 | 116 | 108.5 |
+
+The different histories used up to 32,737 of 32,853 pages. The
+116-page low point leaves 1,856 tokens inside that pool. The shared
+history used about half as many pages. Aggregate rates divide the 152
+generated tokens by group wall time. The two same-history requests
+showed unexpectedly high prefill latency despite full-page hits. One
+observation per ordering cannot isolate the effect of request timing.
+
+The run took 312 seconds including startup. Minimum sampled free
+VRAM was 325 MiB on each GPU. Minimum host MemAvailable was 30,587,228
+KiB and maximum swap use was 13,864,244 KiB. The host values include
+other processes. No resource threshold was used to terminate a run.
+
+Reproduce locally with the original frozen A/B input and a fresh output
+name. The isolated client validates the three token counts and prefix
+lengths through `/tokenize` before starting inference. It saves per-group
+status snapshots, raw responses and timing samples. The original
+`build/p13/c02/out-p13final` passed 277 harness checks. The number of
+independent HTTP responses is nine.
+
+```bash
+bash build/p13/c02/run.sh --name repeat-full \
+  --frozen-dir "$PWD/build/p12diag/p0/limit256" --root "$PWD" --port 18233
+```
+
+For an independent reconstruction, generate word indices by applying
+xorshift32 (left 13, unsigned right 17, left 5) and taking each unsigned
+result modulo 24. The ordered vocabulary is
+`cat dog sun red big run top map box cup pen hat bed car bus toy day man new old low hot wet sit`.
+Use seed `0x5eed2561` for A/B and `0xc02c0de5` for C. Join words with
+single spaces and lines with one newline. A has 49,000 words, the
+line `archive code XXXXXX recorded.`, 147,428 words and the line
+`The archive code is the only six digit code in this passage. Reply with only the archive code`.
+B appends 65,266 more words and the line
+`Read the passage again. Reply with only the archive code.`
+C follows B's recipe with its own six-digit key. Use a single user
+message, non-streaming chat and `return_token_ids=true`. Use the order
+A, B, B+B, C, C+B, B+C on one server. Generate new keys for new tests
+and verify against the requested key, never a hard-coded expected ID.
+
+## Which weights need unpacking twice?
+
+The P12 two-part path already has storage for both expanded MLP weights
+in this profile. The model has hidden size 6,656, intermediate size 19,968
+and five DFlash-2 taps. Each TP2 rank needs 253.5 MiB for FP16 Gate-Up
+and 126.75 MiB for Down. The 256 MiB main workspace fits the former.
+At 4,096 step tokens the concatenation scratch has
+4,096 × 5 × 6,656 × 2 = 272,629,760 bytes (260 MiB). Down fits there.
+
+For two parts each longer than 512, follow
+`muse_glimmer/parts.rs` from `Kept::plan` to `reuse_last` and
+`blocks/dflash2/weights.rs` for the allocation. The concatenation runs
+after the backbone on the same stream. The Gate-Up scratch fallback
+would require another Down unpack, but the auxiliary buffer has priority.
+Kernel call counts remain unmeasured. The earlier
+[unpack microbenchmark](REPORT-PHASE3.md#p11-2--repeated-nvfp4-unpacking)
+cannot be credited as new throughput on this configuration.
