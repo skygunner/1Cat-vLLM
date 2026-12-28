@@ -14,12 +14,12 @@ pub(crate) const DEFAULT_HYBRID_RETENTION_INTERVAL_TOKENS: usize = 8_192;
 
 /// Hard upper bound on total state checkpoint slots (periodic + replay) per single prompt
 /// (prevents a single multi-hundred-K prompt from consuming the entire pool).
-const MAX_CHECKPOINT_SLOTS_PER_PROMPT: usize = 16;
+pub(super) const MAX_CHECKPOINT_SLOTS_PER_PROMPT: usize = 16;
 
 /// Minimum distance (in tokens) between a periodic checkpoint and `cached_tokens`, `replay`,
 /// or a detected shared-prefix split boundary (`>= 129`, preventing Mini-PD `< 129`-token
 /// tail chunks and avoiding wasted slots adjacent to existing boundaries).
-const MIN_PERIODIC_BOUNDARY_GAP_TOKENS: usize = 256;
+pub(super) const MIN_PERIODIC_BOUNDARY_GAP_TOKENS: usize = 256;
 
 /// Returns the block-aligned turn-end boundary strictly before `replay` when a prompt ends
 /// with a short generation-prompt suffix after the final turn-delimiter token (`eos_token_ids`).

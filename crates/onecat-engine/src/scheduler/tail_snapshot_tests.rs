@@ -654,3 +654,71 @@ fn a_shared_replay_after_a_long_hit_is_protected_when_the_pool_is_tight() {
     assert!(periodic.is_empty());
     assert!(shared.is_fork(replay));
 }
+
+fn long_fork_scheduler(concurrency: usize, slots: usize, chunk: usize) -> ContinuousScheduler {
+    let pool = PagedKvPool::new(33_702, 16, true);
+    ContinuousScheduler::new(
+        pool,
+        concurrency,
+        concurrency,
+        chunk,
+        266_240,
+        true,
+        0,
+        0,
+        vec![63],
+    )
+    .with_hybrid_prefix_cache_kind(concurrency as i32, slots, true)
+    .with_tail_snapshots(true)
+    .with_sparse_checkpoint_policy(
+        SparseCheckpointPolicy::sparse_default()
+            .with_retention_interval(DEFAULT_HYBRID_RETENTION_INTERVAL_TOKENS),
+    )
+}
+
+#[test]
+fn coarsened_tail_reuses_nearby_forks_and_keeps_exact_replays() {
+    for (concurrency, slots, forks) in [(1, 8, 1), (2, 8, 1), (4, 16, 3)] {
+        let mut s = long_fork_scheduler(concurrency, slots, 2560);
+        let mut prompts = Vec::new();
+        for i in 0..=forks {
+            let mut p = prompt(261_888, 3);
+            p[260_837..].fill(10 + i);
+            let hit = steps(&mut s, i as u64 + 1, p.clone(), 76).cached;
+            match i {
+                0 => assert_eq!(hit, 0),
+                1 => assert_eq!(hit, 259_328, "C{concurrency}"),
+                _ => assert!(hit >= 259_328, "fork {i} hit {hit}"),
+            }
+            prompts.push(p);
+        }
+        for (i, p) in prompts.into_iter().enumerate() {
+            assert_eq!(
+                steps(&mut s, i as u64 + 10, p, 76).cached,
+                261_872,
+                "C{concurrency} revisit {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn coarsened_tail_reserves_answer_slots_and_preserves_append_replay() {
+    let p = prompt(261_888, 3);
+    let tight = long_fork_scheduler(6, 8, 2560);
+    let (targets, periodic, _) = tight.plan_hybrid_checkpoints_for_prompt(&p, 16, 0, &[]);
+    assert_eq!(targets, [131_072, 261_872]);
+    assert_eq!(periodic, [131_072]);
+    // A coarsened tail must stay at least MIN_PERIODIC_BOUNDARY_GAP_TOKENS before replay.
+    let (short, _, _) =
+        long_fork_scheduler(4, 16, 128).plan_hybrid_checkpoints_for_prompt(&p, 16, 0, &[]);
+    assert_eq!(short, [65_536, 131_072, 196_608, 261_872]);
+    // Per-prompt hard cap holds even with many free slots: 15 periodics plus replay already
+    // fill MAX_CHECKPOINT_SLOTS_PER_PROMPT, so no sixteenth periodic-plus-tail may be added.
+    let (capped, _, _) =
+        long_fork_scheduler(4, 64, 2560).plan_hybrid_checkpoints_for_prompt(&p, 16, 0, &[]);
+    assert_eq!(capped.len(), 16, "{capped:?}");
+    let mut s = long_fork_scheduler(1, 8, 2560);
+    assert_eq!(steps(&mut s, 1, p[..196_608].to_vec(), 76).cached, 0);
+    assert_eq!(steps(&mut s, 2, p, 76).cached, 196_592);
+}

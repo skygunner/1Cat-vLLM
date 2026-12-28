@@ -18,6 +18,7 @@ pub(crate) use super::prefix_boundaries::{
     DEFAULT_HYBRID_RETENTION_INTERVAL_TOKENS, SharedCheckpoints, checkpoint_rebuild_tokens,
     plan_multiscale_boundaries_with_turn, touch_resident_ancestors, trailing_turn_boundary,
 };
+use super::prefix_boundaries::{MAX_CHECKPOINT_SLOTS_PER_PROMPT, MIN_PERIODIC_BOUNDARY_GAP_TOKENS};
 use super::vision_prefix::common_multimodal_prefix_len;
 use super::{ContinuousScheduler, SchedulePolicy};
 
@@ -1103,6 +1104,33 @@ impl ContinuousScheduler {
                 // that replay. An exact repeat then costs one page; evictions are still possible.
                 targets[0] = prev;
                 periodic.push(prev);
+            }
+        }
+        // A coarse grid can leave a large suffix to recompute on an edit. Reserve
+        // planned saves, other requests' replays and the concurrency floor's answers.
+        if self.tail_snapshots
+            && turn_boundary.is_none()
+            && let Some(hc) = self.hybrid_cache.as_ref()
+            && hc.policy().retain_replay_boundary
+            && let interval = hc.policy().retention_interval_tokens
+            && interval > 0
+            && let Some((&replay, earlier)) = targets.split_last()
+            && prompt_tokens.len() - replay <= bs
+        {
+            let other = self.running.len() + self.lane.jobs.len() + self.waiting.len();
+            let reserve = targets.len() + self.max_concurrency.max(4) + other;
+            let len = prompt_tokens.len();
+            let tail = len.saturating_sub(self.prefill_chunk_limit(len)) / bs * bs;
+            let last = earlier.last().copied().unwrap_or(cached_tokens);
+            let base_grid = (interval / bs).max(1) * bs;
+            let min_gap = MIN_PERIODIC_BOUNDARY_GAP_TOKENS.min(base_grid).max(bs);
+            if hc.free_gdn_slots() > reserve
+                && targets.len() < MAX_CHECKPOINT_SLOTS_PER_PROMPT
+                && replay.saturating_sub(tail) >= min_gap
+                && tail.saturating_sub(last) >= base_grid
+            {
+                targets.insert(earlier.len(), tail);
+                periodic.push(tail);
             }
         }
         let shared = SharedCheckpoints::new(planned, turn_boundary, split_boundaries);
