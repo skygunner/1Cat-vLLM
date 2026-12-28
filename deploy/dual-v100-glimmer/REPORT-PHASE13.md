@@ -238,15 +238,105 @@ of one global layer. It excludes the rest of the model and TP overlap.
 | Unroll PV by 4 | 136.24 | 146.94 | 7.86% | Yes |
 | Unroll PV by 2 | 136.93 | 149.76 | 9.37% | Yes |
 | Replace the two mask specializations with a runtime branch | 135.85 | 169.36 | 24.67% | No |
+| Pack pairs of shared P stores and reads | 135.80 | 138.90 | 2.29% | Yes |
+| Load Q in pairs of fragments | 136.04 | 135.94 | −0.07% | Yes |
 
-We reject all four changes. The first three preserved the output bits
+We reject all six changes. The first three preserved the output bits
 on the two shapes above, the same query lengths at KV 131,072 and a
 4,096-row control at KV 262,144. The runtime branch changed some values
 on every shape, with peak absolute difference 1.91e-6. No nonfinite
 values were observed. The local repro is
 `bash build/p13/b02/run.sh qk8 pv4 pv2 vis` with its private builds.
 Each run checks the loaded shared object. The original raw records
-are in `build/p13/b02/logs`.
+are in `build/p13/b02/logs`. The last two variants used the same
+five shapes and preserved every bit. The compiler already paired the
+Q loads in the baseline. The 0.07% change is within run variation.
+Reproduce those checks with `bash build/p13/b10/run.sh a b` on the
+local build. The 65K contiguous append below remains at 1,363.3 tok/s.
+
+### Two to four short appends in one prefill step
+
+The 256K trial below exposed a 596.6 ms first-token delay on two
+requests with only 16 uncached tokens each. A single request can use
+the optimized D128 prefill kernel. A batch of two fell through to the
+general kernel. The new dispatch recognizes equal query lengths using
+`num_seqs × max_q_len == num_tokens` and launches the existing kernel
+once per sequence on the same stream. Each launch has its own Q/output
+offset, table row, sequence length and query offsets. It reuses the
+workspace in stream order. The batch and its decode scheduling stay
+intact. The parent applies the output gate once.
+
+The guard covers causal global attention, INT8 KV, D128, 16 query heads,
+one local KV head, 2–4 sequences, 9–32 query rows per sequence and
+maximum KV length at least 8,192. A mixed query length, sliding window,
+small decode or unsupported layout keeps the original path.
+
+Single V100, synthetic paged input, two warmups and the median of five
+CUDA events per case. These are **one global layer** in milliseconds.
+
+| Query rows | KV length | P12 batch | Patched batch | Reference for exact FP16 match |
+|---|---:|---:|---:|---|
+| 2 × 9 | 8,192 | 1.130 | 0.113 | Two serial calls |
+| 2 × 32 | 8,192 | 1.143 | 0.136 | Two serial calls |
+| 2 × 16 | 65,536 | 11.959 | 0.337 | Two serial calls |
+| 2 × 16 | 65,536 and 32,768 | 10.410 | 0.274 | Two serial calls |
+| 2 × 16, shared | 65,536 | 10.373 | 0.336 | Two serial calls |
+| 4 × 16 | 65,536 | 10.366 | 0.671 | Four serial calls |
+| 2 × 16 | 262,144 | 41.860 | 1.055 | Two serial calls |
+| 16 and 15 | 65,536 | 10.418 | 10.409 | Original batch |
+| 2 × 16, SWA 2048 | 8,192 | 0.296 | 0.297 | Original batch |
+| 2 × 8 | 8,192 | 0.052 | 0.052 | Original batch |
+
+All seven eligible batches matched their serial controls at the same
+descriptor maximum KV length. The original general path has a different
+reduction order. At 262,144, 33,661 of 65,536 FP16 elements changed
+relative to P12 with maximum absolute difference 1.91e−6. The largest
+difference over the seven cases was 7.63e−6. The three controls matched
+P12 bit for bit. The local records are in `build/p13/b05/logs/run`.
+
+The new gated regression uses lengths 8,192 and 8,065, shuffled block
+tables and independent query starts for both serial calls. The original
+batch differed in 30,291 of 65,536 values. The patched batch matched
+exactly. The gate also changed the output as required. Both the focused
+case and the default D128 suite passed with the rebuilt library. Its
+strict PTX audit reported 2,715 kernels, zero failures and zero local
+memory. To reproduce with an isolated SM70 build in `build/cpp`, run
+
+```bash
+cmake --build build/cpp --target test_prefill_d128 -j6
+LD_LIBRARY_PATH="$PWD/build/cpp:${LD_LIBRARY_PATH:-}" build/cpp/test_prefill_d128 batch
+ctest --test-dir build/cpp -R '^test_prefill_d128$' --output-on-failure
+```
+
+### Distinguishing batched prefill from batched decode
+
+On a C2 server, warm a 32,768-token retrieval request. Repeating it
+hits 32,752 and computes 16. Simply starting two HTTP requests together
+produced about 20 ms of prefill per request on both builds in four
+pairs per arm. Both requests decoded together. This observation alone
+cannot tell how the scheduler grouped their prefills.
+
+For a second experiment, log only the dispatch shape in both libraries.
+In the simple pair each rank saw 26 global single-sequence calls. For
+each of three further pairs, send an unrelated one-token-output request
+70 ms ahead to keep the engine busy while the pair arrives. Each rank
+then saw exactly 13 two-sequence calls with 32 total query tokens,
+maximum query length 16 and KV length 32,768. Each pair recorded
+102 sequence rounds and 51 speculative batch rounds on both arms.
+
+| Mean of three coalesced pairs | P12 | Patched |
+|---|---:|---:|
+| Server prefill per request, ms | 119.29 | 44.58 |
+| Server TTFT per request, ms | 119.56 | 44.74 |
+| Client wall time per pair, ms | 1,389.64 | 1,318.87 |
+
+All 76 generated IDs matched the serial control on each request.
+Server TTFT excludes part of the wait behind the earlier request. The
+HTTP time includes that delay and generation. The earlier requests
+varied from 1,113 to 1,137 tokens across arms, so a fixed-input run is
+needed for a tighter estimate. See `build/p13/b06` and
+`build/p13/b09/out-{A,B}`. The 256K application delay has only been
+measured on P12. No patched 256K HTTP timing is inferred here.
 
 ## Concurrent decode and KV capacity
 

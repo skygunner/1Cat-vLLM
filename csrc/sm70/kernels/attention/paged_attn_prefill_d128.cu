@@ -713,8 +713,37 @@ OnecatStatus try_launch_paged_prefill_d128(const OnecatPagedAttnDesc* desc, int 
   switch (desc->kv_codec) {
     case ONECAT_KV_FP16:
       return try_launch<ONECAT_KV_FP16>(desc, cur_dev, cu_stream, handled);
-    case ONECAT_KV_INT8_PER_TOKEN_HEAD:
+    case ONECAT_KV_INT8_PER_TOKEN_HEAD: {
+      // Equal-width small-query batch: host-slice per sequence onto the single-seq fast path.
+      // Ragged metadata and sliding-window batches keep the generic fallback.
+      if (desc->num_seqs >= 2 && desc->num_seqs <= 4 && desc->num_kv_heads == 1 &&
+          desc->num_q_heads == 16 && desc->is_causal && desc->sliding_window <= 0 &&
+          desc->max_q_len >= 9 && desc->max_q_len <= 32 && desc->max_kv_len >= 8192 &&
+          static_cast<int64_t>(desc->num_seqs) * desc->max_q_len == desc->num_tokens) {
+        for (int32_t seq = 0; seq < desc->num_seqs; ++seq) {
+          OnecatPagedAttnDesc sd = *desc;
+          const int64_t q_off = static_cast<int64_t>(seq) * desc->max_q_len *
+                                desc->num_q_heads * kD;
+          sd.q = static_cast<const __half*>(desc->q) + q_off;
+          sd.output = static_cast<__half*>(desc->output) + q_off;
+          sd.block_table =
+              desc->block_table + static_cast<int64_t>(seq) * desc->max_blocks_per_seq;
+          sd.seq_lens = desc->seq_lens + seq;
+          sd.query_start_loc = desc->query_start_loc + seq;
+          sd.num_seqs = 1;
+          sd.num_tokens = desc->max_q_len;
+          bool slice_handled = false;
+          const OnecatStatus st = try_launch<ONECAT_KV_INT8_PER_TOKEN_HEAD>(
+              &sd, cur_dev, cu_stream, slice_handled);
+          if (st != ONECAT_OK) return st;
+          // Guards are identical across slices, so the first slice decides handled.
+          if (!slice_handled) return ONECAT_OK;
+        }
+        handled = true;
+        return ONECAT_OK;
+      }
       return try_launch<ONECAT_KV_INT8_PER_TOKEN_HEAD>(desc, cur_dev, cu_stream, handled);
+    }
     case ONECAT_KV_FP8_E4M3:
       return try_launch<ONECAT_KV_FP8_E4M3>(desc, cur_dev, cu_stream, handled);
     default:

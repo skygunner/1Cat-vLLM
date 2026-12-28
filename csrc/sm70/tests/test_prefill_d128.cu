@@ -264,6 +264,48 @@ void speed(OnecatSession s, OnecatStream st, const Case& c, size_t ws_bytes, dou
   CHECK(was >= want * now, "not faster than the general kernel by the wanted factor");
 }
 
+// Equal-width INT8 small-query batch: host-sliced dispatch must match two serial
+// single-sequence calls bitwise (gated, gate = q).
+void batch_sliced(OnecatSession s, OnecatStream st) {
+  const Problem p(Case{32, 16384, 16, 1, 16, ONECAT_KV_INT8_PER_TOKEN_HEAD, 3.87f});
+  constexpr int32_t kSeqs = 2, kQ = 16, kBlocks = 512, kMaxKv = 8192;
+  const int32_t tokens = kSeqs * kQ;
+  const size_t bytes = static_cast<size_t>(tokens) * p.c.heads * kD * 2;
+  OnGpu g(s, st, p, 32u << 20);
+  CHECK(g.ok, "batch upload");
+  Dev lens(s, kSeqs * 4), starts(s, (kSeqs + 1) * 4);
+  CHECK(lens.put(std::vector<int32_t>{8192, 8065}, st) &&
+        starts.put(std::vector<int32_t>{0, kQ, tokens}, st), "batch metadata");
+  OnecatPagedAttnDesc d = g.d;
+  d.seq_lens = static_cast<int32_t*>(lens.p);
+  d.query_start_loc = static_cast<int32_t*>(starts.p);
+  d.num_seqs = kSeqs; d.num_tokens = tokens; d.max_q_len = kQ;
+  d.max_kv_len = kMaxKv; d.max_blocks_per_seq = kBlocks;
+  OK(onecat_paged_attention_gated_fp16(s, &d, g.q.p, st));
+  std::vector<__half> got(bytes / 2), ref(bytes / 2), ungated(bytes / 2);
+  OK(onecat_memcpy_d2h_async(got.data(), g.out.p, bytes, st));
+  for (int32_t i = 0; i < kSeqs; ++i) {
+    OnecatPagedAttnDesc sd = d;
+    const int64_t off = static_cast<int64_t>(i) * kQ * d.num_q_heads * kD;
+    sd.q = static_cast<const __half*>(g.q.p) + off;
+    sd.output = static_cast<__half*>(g.out.p) + off;
+    sd.block_table = static_cast<int32_t*>(g.table.p) + static_cast<int64_t>(i) * kBlocks;
+    sd.seq_lens = static_cast<int32_t*>(lens.p) + i;
+    sd.query_start_loc = static_cast<int32_t*>(starts.p);
+    sd.num_seqs = 1; sd.num_tokens = kQ; sd.max_q_len = kQ;
+    OK(onecat_paged_attention_gated_fp16(s, &sd, sd.q, st));
+  }
+  OK(onecat_memcpy_d2h_async(ref.data(), g.out.p, bytes, st));
+  OK(onecat_paged_attention(s, &d, st));
+  OK(onecat_memcpy_d2h_async(ungated.data(), g.out.p, bytes, st));
+  OK(onecat_stream_sync(st));
+  const bool same = std::memcmp(got.data(), ref.data(), bytes) == 0;
+  const bool gated = std::memcmp(got.data(), ungated.data(), bytes) != 0;
+  std::printf("  batch int8 q=16x2 kv=8192/8065 memcmp_equal=%d gate_changed=%d\n", same, gated);
+  CHECK(same, "batch output differs from serial per-seq calls");
+  CHECK(gated, "gate was not applied");
+}
+
 }  // namespace
 
 // Without arguments run exact, int8 and fp16. The longkv checks are opt-in.
@@ -328,6 +370,7 @@ int main(int argc, char** argv) {
       exact(s, st, {55, 4700, 8, 1, 16, codec, peak, 2048}, 0);
     }
   }
+  if (part("batch")) batch_sliced(s, st);
   for (auto codec : {I, F}) {
     if (!part(name(codec))) continue;
     // The general FP16 path is the much faster paged_attn_prefill_d128_v5.cuh.
