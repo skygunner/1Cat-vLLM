@@ -100,6 +100,58 @@ untimed width. The repeat capture had the same difference counts.
 The unmodified relink reproduced P12. No single-warp route was enabled.
 Local build, link and run commands are in `build/p13/a05/src`.
 
+### The two reductions at M = 1–8
+
+Keep the native `nvfp4_qpn2_proj_m8_split4_sm70_kernel` and vary two
+choices independently on the same packed weights. P12 divides K into
+16 contiguous parts. Within each part the HMMA loop alternates between
+two FP32 accumulators and adds them at the end. The ordered variant
+passes the same accumulator for both arguments of `qpn2_hmma_kloop_m8`
+and omits the final add. The one-part variant launches one warp per
+32 output columns. Each row below uses the first capture on both ranks.
+
+| K parts | Accumulators per part | Different FP16 values / 313,344 | Max absolute error | M = 1 µs | M = 8 µs |
+|---:|---:|---:|---:|---:|---:|
+| 16 | 2 | 727 | 0.0078125 | 24.12 | 27.75 |
+| 1 | 2 | 725 | 0.00390625 | 99.53 | 105.42 |
+| 16 | 1 | 737 | 0.0078125 | 22.99 | 24.93 |
+| 1 | 1 | 0 | 0 | 93.34 | 93.95 |
+
+Only the last combination reproduced the larger projection on every
+row. All four builds retained the same 17,480 differences at M = 9–40,
+an independent check on the scope of the experiment. Together these
+controls account for all 18,207 observed differences in the layer 0
+projection. They establish sensitivity to addition order on identical
+inputs. They do not demonstrate a fault in stored KV.
+
+The timing columns average the two rank medians on GPU 0 with the
+same sample sizes as above. Use the original `a05/bin/micro_k1` with
+the libraries in `build/p13/a09`. The three edits and build commands
+are in its `patches` and `src` directories. Each run records shape,
+finite count, bit differences and timing in `logs/{A,B,C,D}_r{0,1}_F.log`.
+
+### Recovering some of the cost of ordered accumulation
+
+The new shape has only 136 warps across 80 SMs. Relax the launch
+bound for its one-warp blocks from 32 to four minimum blocks per SM
+and unroll the ordered K loop by eight instead of two. The compiler
+uses 96 registers per thread with zero spill loads or stores. A
+second variant explicitly preloads eight groups at a time. Run the
+ordered control, unrolled variant and explicit preload, then repeat
+in reverse. Average the two rank medians for each pass.
+
+| Ordered kernel | M = 1 µs, forward / reverse | M = 8 µs, forward / reverse | Differences per pass at M = 1–8 |
+|---|---:|---:|---:|
+| Original one-part control | 100.20 / 91.14 | 101.07 / 91.49 | 0 |
+| Unroll 8 | 60.26 / 61.54 | 63.74 / 65.18 | 0 |
+| Explicit preload | 61.29 / 61.29 | 65.33 / 65.43 | 0 |
+
+The shorter unroll change reduces mean M = 1 latency from 95.67
+to 60.90 µs. The P12 two-accumulator kernel is still faster.
+Both variants pass the strict PTX audit. See the isolated patches
+and logs in `build/p13/a10`. These experiments change only the
+operator under test and are separate from the HTTP comparisons.
+
 ### End-to-end replay
 
 Start a fresh 64K, concurrency-1 process per library. Submit each of the
@@ -140,6 +192,43 @@ reference. Internal repeatability does not establish agreement with
 other decoding paths. The cost of applying these changes through
 verification and decode rules out enabling V. The raw comparison is
 in `build/p13/a06/comparisons.tsv`.
+
+### Limiting the change to the target prompt
+
+The W diagnostic records whether the prepared Glimmer step contains
+prefill and sets a thread-local flag only around the target backbone.
+It clears the flag before propagating a forward error. The flag gates
+the tiny-row route, ordered sandwich norm and short attention control.
+The tiled epilogue and bounded-span attention changes remain compiled
+in, so this does not guarantee P12 arithmetic for other shapes.
+The test excludes graph replay, mixed batches and concurrency above one.
+
+All 18 requests succeeded. First vs warm and warm vs warm matched
+**6/6** on every generated ID and complete probability object. All six
+also matched the frozen reference IDs, though the probabilities differed
+from that reference at position one. Relative to P12, pair 5 changed
+on both repeats and pair 6 changed on all three passes at token 74.
+All W outputs reached 128 tokens. Equality within one build and agreement
+across builds are separate tests.
+
+On the same ten warm measurements, throughput rose from V's 164.1 to
+406.4 tok/s, about 1.2% below P12's 411.5 in this sample. Mean warm TTFT
+was 43.10 ms, up from P12's 17.72 ms. This cost and the change to the
+host ABI keep W out of the integrated release. Local W evidence is in
+`build/p13/a08/{validation,comparisons}.tsv` and `a08/W/comparisons_vs_prod.tsv`.
+The W executable and library hash prefixes are `1c68943bb5b3` and
+`9d48c38e47b3`. Use the matching pair in an isolated process.
+
+Rebuild check W2 used a fresh tree at `75dc5f2de5` and the standalone
+lab patch `build/p13/review/p13-prefill-only.patch` with SHA-256
+`8cb2aa9552d1786ba8bac59a406b52f0a0c0495268c2395e52677ba02865a1c5`.
+Run `git apply --check --whitespace=error-all` on that patch in a
+separate checkout, apply it there and rebuild both components. The
+full CMake build matters because several translation units include
+the modified tiled header. The clean binary and library had hash
+prefixes `03b5c71fc8a7` and `75b4c377284b`. All 18 W2 responses matched
+W on the generated IDs, logprobs and finish reason. The same timing
+subset yielded 406.2 tok/s and 43.39 ms. See `build/p13/a11`.
 
 ## Reusing edited histories
 
@@ -240,19 +329,28 @@ of one global layer. It excludes the rest of the model and TP overlap.
 | Replace the two mask specializations with a runtime branch | 135.85 | 169.36 | 24.67% | No |
 | Pack pairs of shared P stores and reads | 135.80 | 138.90 | 2.29% | Yes |
 | Load Q in pairs of fragments | 136.04 | 135.94 | −0.07% | Yes |
+| Shift odd probability rows by four FP16 values | 135.91 | 136.44 | 0.39% | Yes |
 
-We reject all six changes. The first three preserved the output bits
+We reject all seven changes. The first three preserved the output bits
 on the two shapes above, the same query lengths at KV 131,072 and a
 4,096-row control at KV 262,144. The runtime branch changed some values
 on every shape, with peak absolute difference 1.91e-6. No nonfinite
 values were observed. The local repro is
 `bash build/p13/b02/run.sh qk8 pv4 pv2 vis` with its private builds.
 Each run checks the loaded shared object. The original raw records
-are in `build/p13/b02/logs`. The last two variants used the same
+are in `build/p13/b02/logs`. The paired P and Q variants used the same
 five shapes and preserved every bit. The compiler already paired the
 Q loads in the baseline. The 0.07% change is within run variation.
 Reproduce those checks with `bash build/p13/b10/run.sh a b` on the
-local build. The 65K contiguous append below remains at 1,363.3 tok/s.
+local build.
+
+The last variant uses four of the eight padding elements on odd rows
+so each warp's half2 store addresses 32 different shared memory banks
+instead of 16. It preserves bits on all five shapes. In the INT8
+kernel, static 128-bit shared loads fell from 88 to 40 while 64-bit
+loads increased from 306 to 402. The measured time includes both
+effects. See `build/p13/b15/logs/trial`. The 65K contiguous append
+below remains at 1,363.3 tok/s.
 
 ### Two to four short appends in one prefill step
 
@@ -337,6 +435,44 @@ varied from 1,113 to 1,137 tokens across arms, so a fixed-input run is
 needed for a tighter estimate. See `build/p13/b06` and
 `build/p13/b09/out-{A,B}`. The 256K application delay has only been
 measured on P12. No patched 256K HTTP timing is inferred here.
+
+### Matched 32K replay on the integrated build
+
+Remove the dispatch logging. Keep each request byte-identical across
+three fresh servers and verify the library actually mapped in each
+process. The three earlier requests use 1,126, 1,134 and 1,106 tokens
+in that order, with a 70 ms lead and an output limit of one. Submit
+the same 32,768-token request twice in parallel after each lead. A
+separate pair runs with no lead. Every warm hit is 32,752 tokens.
+
+| Executable / SM70 library | Cold prefill s | Simple pair TTFT ms | Pairs behind earlier work, prefill ms | TTFT ms | HTTP ms per group |
+|---|---:|---:|---:|---:|---:|
+| P12 / P12 | 11.869 | 20.01 | 119.34 | 119.52 | 1,388.38 |
+| P12 / P13 | 11.918 | 19.97 | 44.67 | 44.86 | 1,319.96 |
+| P13 / P13 | 11.906 | 19.97 | 45.36 | 45.55 | 1,318.53 |
+
+The last three columns average six requests or three groups per
+configuration. Each group ran 102 sequence rounds in 51 speculative
+batch rounds with zero preemptions. The integrated server cut mean
+TTFT by 61.9% and group wall time by 5.0%. Changing just the library
+reproduced the gain. The uninstrumented run has no kernel shape trace,
+so the earlier instrumented run supplies the direct batching evidence.
+The simple pair and the single cold pass show no clear speedup.
+
+All 30 retrievals returned the expected answer, a normal stop and
+the same 76 generated IDs. The nine one-token lead requests are
+excluded from retrieval scoring. The local runner is
+`build/p13/b14/run.sh`. Inspect `comparison.json` in that directory
+for input hashes and per-arm checks, and `out-{A,B,C}/summary.json`
+for raw timing, cache hits and status deltas.
+
+The [per-request data](results/p13-http.csv) include these 30 requests
+and the 24 requests from the corrected four-client run below.
+The ID digest hashes the decimal IDs joined with commas, without
+whitespace or a final newline. Group wall time, sampled peaks, rounds
+and preemptions repeat for each request in the group. Count these
+once per run and group. For `c11` the first four requests run serially
+even though they occupy a single group in the table.
 
 ## Concurrent decode and KV capacity
 
@@ -551,6 +687,80 @@ C follows B's recipe with its own six-digit key. Use a single user
 message, non-streaming chat and `return_token_ids=true`. Use the order
 A, B, B+B, C, C+B, B+C on one server. Generate new keys for new tests
 and verify against the requested key, never a hard-coded expected ID.
+
+### Four active clients and the cost of retaining edit points
+
+Use the preflight fix alone with the P12 scheduler and library.
+Request exactly 262,144 tokens per context, four active clients, a
+fresh process for each row and fixed block size 16. The usable token
+pool is shared across clients. It excludes the allocator's reserved
+page. Four separate full windows would require 1,048,576 tokens.
+
+Warm four 169-token retrieval histories separately and run three
+groups of four requests. All 72 concurrent responses matched the
+corresponding serial IDs and answers. Each group reached four running
+requests with 80 speculative sequence rounds in 22 batch rounds.
+On the same server run the 16,388-token retrieval, its 17,508-token
+edit and the original request again. All 18 responses had identical
+generated IDs for this retrieval sequence. Each revisit hit 16,384.
+
+| Prefill chunk | SWA slots | Usable KV pages | Shared tokens | Free SWA slots after four histories | Cold prefill ms | Edit hit | Edit prefill ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4,096 | 8 | 29,359 | 469,744 | 0 | 5,742.90 | 8,192 | 3,403.71 |
+| 3,072 | 8 | 35,631 | 570,096 | 0 | 5,896.04 | 8,192 | 3,430.15 |
+| 2,048 | 8 | 41,140 | 658,240 | 0 | 6,124.48 | 8,192 | 3,599.88 |
+| 3,072 | 12 | 33,289 | 532,624 | 3 | 5,861.99 | 8,192 | 3,438.92 |
+| 3,072 | 16 | 30,947 | 495,152 | 7 | 5,866.87 | 16,368 | 469.58 |
+| 2,560 | 16 | 33,702 | 539,232 | 7 | 6,013.68 | 16,368 | 473.46 |
+
+At fixed chunk 3,072 the extra four slots from 12 to 16 cost 2,342
+global pages. With 12 slots the cold request filled the remaining
+three slots and recorded one eviction. With 16 it left two slots
+free and recorded no eviction. The next edit computed 1,140 rows
+instead of 9,316. More global KV alone could not restore that hit.
+
+Reducing the chunk to 2,560 recovered 44,080 global tokens and kept
+the edit hit. This left 14,944 positions beyond two full windows.
+Against 4,096 and eight slots, this two-setting tradeoff reduced edit
+prefill time by 86.1% and raised the cold time by 4.7% in one pass.
+The 2,048 and eight-slot run had the largest pool. It still could
+not fit three independent full windows. These measurements apply to
+this model, TP layout, allocation and warmup history.
+
+Local runs use `build/p13/c08`, `c09` and `c10` for 8, 12 and 16
+slots respectively. See each `out-c*/status-end.json` before retrieval,
+`results.json`, `comparison.json` and `retrieval-summary.json`.
+The capacity figures are startup measurements. The two independent
+near-full histories above used concurrency 2, chunk 4,096 and eight slots.
+
+### Four distinct 16K histories on the integrated executable
+
+Keep chunk 2,560 and 16 slots. Change only the SM70 library. Both
+launches reported 539,232 usable positions. Each pair of 16,384-token
+histories first differed at index 149 and had a separate retrieval
+key. First finish one HTTP request at a time. Submit the four warm
+requests together in forward order, then reverse order. Put a
+1,673-token or 1,708-token lead request 70 ms ahead of each group.
+
+| SM70 library | Serial sequence / batch rounds | Warm sequence / batch rounds per group | Mean warm TTFT ms | Mean HTTP ms per group |
+|---|---:|---:|---:|---:|
+| P12 | 197 / 197 | 195 / 52 | 90.58 | 1,730.86 |
+| P13 | 197 / 197 | 194 / 51 | 57.88 | 1,686.47 |
+
+Each serial launch followed completion of the previous request,
+with peak running one. Each warm group hit 16,368 tokens per request,
+reached four running and had no preemptions. Up to four waited
+behind the lead request. The TTFT reduction was 36.1% and group wall
+time fell 2.6%. Group wall time starts on submission of the four
+retrievals. It includes their wait and generation.
+
+The first harness used `Promise.all` even in a group labeled
+`serial-warm`. Its four launches were within 1 ms of each other.
+Keep those data as concurrent cold requests only. The table uses the
+corrected run in `build/p13/c11/out-{A2,B2}/summary.json`. Including
+the earlier `out-{A,B}`, all 48 retrievals stopped with the correct
+key and exactly the same 76 generated IDs per history. The lead
+requests are excluded.
 
 ## Which weights need unpacking twice?
 
