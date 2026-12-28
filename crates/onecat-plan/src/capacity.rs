@@ -147,6 +147,27 @@ impl VramBudget {
         let block_size = config.block_size.max(1);
         let max_indexable = (i32::MAX as usize) / block_size - 1;
         let hard_max = match model_cfg.family {
+            ModelFamily::MuseGlimmer
+                if config.pack_dir.as_os_str().is_empty()
+                    && model_cfg.sources.pack_dir.as_os_str().is_empty() =>
+            {
+                // Packing can shrink the weight estimate. Ring pages already count only global KV.
+                // Without rings, discard any estimated draft layers beyond the main model.
+                let layer_bytes = crate::Inkling2CacheLayout::bytes_per_block_per_visit(
+                    block_size,
+                    (model_cfg.num_key_value_heads / config.tp_size.max(1)).max(1),
+                    model_cfg.head_dim,
+                    config.kv_codec,
+                );
+                let main_bytes = layer_bytes.saturating_mul(model_cfg.num_hidden_layers) as u64;
+                let page_bytes = self.kv_block_bytes.min(main_bytes).max(1);
+                let phys_blocks = (self.usable_vram_bytes / page_bytes) as usize;
+                phys_blocks
+                    .min(max_indexable)
+                    .saturating_sub(1)
+                    .saturating_mul(block_size)
+                    .max(conservative)
+            }
             ModelFamily::Qwen35Dense | ModelFamily::Inkling2 | ModelFamily::MuseGlimmer => {
                 conservative
             }
@@ -550,6 +571,70 @@ mod tests {
             ..base_cfg
         };
         assert!(SM70ExecutionPlan::resolve(&over_by_one_cfg, &hw2, &model).is_err());
+    }
+
+    #[test]
+    fn raw_glimmer_strict_context_defers_only_to_the_physical_ceiling() {
+        let mut model = ModelConfig::from_json_value(&json!({
+            "architectures": ["MuseGlimmerForConditionalGeneration"],
+            "model_type": "muse_glimmer",
+            "quantization_config": {"quant_algo": "MIXED_PRECISION", "producer": "modelopt",
+                "quantized_layers": {"model.layers.0.self_attn.q_proj": {"quant_algo": "W4A16_NVFP4"}}},
+            "text_config": {
+                "model_type": "muse_glimmer_text",
+                "vocab_size": 202048,
+                "hidden_size": 6656,
+                "intermediate_size": 19968,
+                "num_hidden_layers": 52,
+                "num_attention_heads": 32,
+                "num_key_value_heads": 2,
+                "head_dim": 128
+            }
+        }))
+        .unwrap();
+        model.has_dflash2 = true;
+        let mut cfg = EngineConfig {
+            tp_size: 2,
+            max_concurrency: 4,
+            max_context: 0,
+            strict_plan: true,
+            ..EngineConfig::default()
+        };
+        let hw = full_mesh_v100s(2);
+        let mut plan = SM70ExecutionPlan::resolve(&cfg, &hw, &model).unwrap();
+        let budget = plan.vram.clone();
+        let bounds = budget.context_capacity_bounds(&cfg, &model, 1);
+        assert_eq!(bounds.conservative_est_tokens, budget.kv_capacity_tokens);
+
+        cfg.max_context = budget.kv_capacity_tokens + cfg.block_size;
+        budget
+            .validate_requested_max_context(&cfg, &model, 1)
+            .unwrap();
+        let needed = cfg.max_context.div_ceil(cfg.block_size);
+        assert!(plan.reconcile_context(&cfg, needed - 1).is_err());
+
+        cfg.max_context = bounds.hard_max_tokens + 1;
+        assert!(
+            budget
+                .validate_requested_max_context(&cfg, &model, 1)
+                .is_err()
+        );
+
+        cfg.max_context = budget.kv_capacity_tokens + 1;
+        cfg.pack_dir = "packed".into();
+        assert!(
+            budget
+                .validate_requested_max_context(&cfg, &model, 1)
+                .is_err()
+        );
+        std::sync::Arc::get_mut(&mut model.sources)
+            .unwrap()
+            .pack_dir = std::mem::take(&mut cfg.pack_dir);
+        assert!(
+            budget
+                .validate_requested_max_context(&cfg, &model, 1)
+                .is_err()
+        );
     }
 
     #[test]

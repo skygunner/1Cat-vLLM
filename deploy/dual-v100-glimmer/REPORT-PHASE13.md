@@ -219,6 +219,54 @@ bash build/p13/c03/run.sh repeat-s4   18235 4 4 256 262144 raw
 bash build/p13/c03/run.sh repeat-c2   18236 2 8 256 262144 raw
 ```
 
+### Allow a real pack to settle the source estimate
+
+The source estimate and the pack describe the same request at different
+stages of startup. P12 treated 247,616 as final before checking the pack.
+With the patch, only an unpacked Muse-Glimmer input may proceed beyond
+that estimate. The upper bound uses the smaller of a planned KV page
+and a page of main-model layers without draft overhead. It still reserves
+one dummy page and respects the index limit. The estimate is a warning.
+The packed-model check and the final resident check can still refuse.
+
+| Requested context | Stage reached, concurrency 4 and 8 slots | Observed result |
+|---:|---|---|
+| 262,144 on P12 | Source | Rejected at 247,616 |
+| 262,144 with fix | Loaded, chunk 4,096 | 29,359 pages, 469,744 tokens |
+| 524,288 with fix | Loaded, chunk 1,024 | 41,760 pages, 668,160 tokens |
+| 670,000 and 1,048,576 with fix | Pack cache hit | Both refused at 612,992 |
+| 16,777,216 with fix | Source | Refused at 4,735,184 before packing |
+
+The 524,288 launch was a surprise. When the estimate cannot hold one
+sequence, the planner tries smaller chunks, halving while capacity
+increases. The actual chunk changed even though the CLI still requested
+4,096. The higher context limits were startup checks only. A successful
+launch cannot establish long-context accuracy or throughput.
+
+With the fix at 262,144, all 12 concurrent responses reproduced their
+serial answer and generated IDs. The three groups each reached four
+running, zero sampled waiting, 80 sequence rounds and 22 batch rounds.
+Group wall times were 627.5, 611.6 and 626.3 ms. Minimum sampled free
+VRAM was 367 MiB per rank. No prefix slots were traded away to launch.
+
+For a portable CPU regression run the following from the checkout.
+Removing the capacity change alone fails the new test at 1,362,736 vs
+1,362,720 tokens on a synthetic device. The updated test passed with
+the default and with the SWA ring disabled. All 117 plan tests passed.
+
+```bash
+cargo test --manifest-path crates/Cargo.toml --locked -p onecat-plan --lib
+ONECAT_GLIMMER_SWA_RING=0 cargo test --manifest-path crates/Cargo.toml \
+  --locked -p onecat-plan --lib raw_glimmer_strict_context
+```
+
+To reproduce on hardware, start the P12 256K profile with the patched
+binary, the source model, eight slots and `--max-concurrency 4`. Keep
+strict checking enabled. Compare the runtime, resident and speculative
+counters with the explicit TP2 pack above. The isolated local launcher
+uses `bash build/p13/c06/run.sh repeat-raw 18247 4 8 256 262144 raw cand 1`
+from the control checkout. See `build/p13/c06/out-a2-cand-raw-262k`.
+
 ### Two different long histories in the same allocation
 
 The strict 256K server with concurrency 2 and eight prefix slots kept two
