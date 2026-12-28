@@ -1267,20 +1267,64 @@ The comparison changes both chunk size and state slots. It cannot
 attribute the full difference to either setting alone. See
 `build/p13/c19/{c19_test.patch,test_old.log,test_new.log}`.
 
-## Which weights need unpacking twice?
+## NVFP4 unpacking on a full append chunk
 
 The P12 two-part path already has storage for both expanded MLP weights
 in this profile. The model has hidden size 6,656, intermediate size 19,968
 and five DFlash-2 taps. Each TP2 rank needs 253.5 MiB for FP16 Gate-Up
 and 126.75 MiB for Down. The 256 MiB main workspace fits the former.
 At 4,096 step tokens the concatenation scratch has
-4,096 × 5 × 6,656 × 2 = 272,629,760 bytes (260 MiB). Down fits there.
+4,096 × 5 × 6,656 × 2 = 272,629,760 bytes (260 MiB). With 2,560 rows
+it holds 162.5 MiB. Down fits in both cases.
 
 For two parts each longer than 512, follow
 `muse_glimmer/parts.rs` from `Kept::plan` to `reuse_last` and
 `blocks/dflash2/weights.rs` for the allocation. The concatenation runs
 after the backbone on the same stream. The Gate-Up scratch fallback
 would require another Down unpack, but the auxiliary buffer has priority.
-Kernel call counts remain unmeasured. The earlier
-[unpack microbenchmark](REPORT-PHASE3.md#p11-2--repeated-nvfp4-unpacking)
-cannot be credited as new throughput on this configuration.
+
+We traced two short appends on the integrated build with Nsight
+Systems 2024.6.2. Use one fresh server per configuration. Start with
+a synthetic 892-token primer. Extend it, keeping 889 tokens in common.
+Both servers hit 880 tokens. Each request used seed 42, greedy
+generation, thinking off and one output token.
+
+| Concurrency / slots | Total prompt | Misses | Full chunk | Two parts | Tail |
+|---|---:|---:|---:|---|---:|
+| 2 / 8 | 5,010 | 4,130 | 4,096 | 1,792 + 2,304 | 34 |
+| 4 / 16 | 3,478 | 2,598 | 2,560 | 1,152 + 1,408 | 38 |
+
+Identify the full chunk between the primer's and the chunk's
+`concat_5way_fp16_kernel` launches. Count backbone calls to
+`nvfp4_dequant_qpn2_kn_slice_kernel` in that interval. The grid
+spans 128 output columns in X and 32 input elements in Y. Gate-Up
+covers two slices of 9,984 columns. Ignore the distinct draft grids.
+Both the four-way split and the SiLU kernel ran 52 times at **each**
+part size on each GPU. The following four unpack grids
+ran in order exactly 52 times per GPU over the **whole** chunk.
+
+| Projection | Grid X × Y | Launches per GPU, either chunk | Summed ms, 4,096 GPU 0 / 1 | Summed ms, 2,560 GPU 0 / 1 |
+|---|---|---:|---:|---:|
+| QKVG | 34 × 208 | 52 | 5.88 / 5.87 | 5.66 / 5.65 |
+| O | 52 × 64 | 52 | 2.43 / 2.44 | 2.43 / 2.43 |
+| Gate-Up | 156 × 208 | 52 | 25.01 / 25.09 | 24.70 / 24.66 |
+| Down | 52 × 312 | 52 | 12.78 / 12.78 | 12.50 / 12.48 |
+
+The two parts already reuse all four unpacked matrices at these
+shapes. The earlier [unpack microbenchmark](REPORT-PHASE3.md#p11-2--repeated-nvfp4-unpacking)
+therefore offers no additional saving here. These short traces
+measure launch counts and per-device kernel time. They do not
+measure throughput at 256K or rule out different scratch allocation
+on other configurations.
+
+The profiled runs reported 32,318 and 33,167 usable pages, each
+535 fewer than the corresponding unprofiled long run. For two clients
+that leaves just 517,088 positions, below two full windows. Use the
+unprofiled runs for the capacity results. The traces alone cannot
+isolate why the allocations differ.
+
+Use the review kit's `trace-append` client, SQL and two tables.
+Local traces are `build/p13/b17/trace-c20b.sqlite` and
+`build/p13/b17/trace-c16b.sqlite`. Discard the earlier startup-only
+trace. Its PID check selected the profiler launcher and stopped
+before submitting either request.
