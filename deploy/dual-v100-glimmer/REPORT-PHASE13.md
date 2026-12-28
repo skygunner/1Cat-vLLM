@@ -16,7 +16,7 @@ for the candidate commits, isolated launch commands and acceptance limits.
 
 | Workload | Observation | Decision |
 |---|---|---|
-| [Small NVFP4 projections](#which-513-row-reference-matches-the-service) | W7 matched both large paths on all 45,342,720 layer-3 suffix values per comparison. Both W7 and the integrated build matched 5/6 frozen wide token sequences. | Keep the ordered path in the lab. Its warm latency and ABI change matter. |
+| [Small NVFP4 projections](#all-forty-computed-widths-in-the-service) | W7 matched both large paths on all 45,342,720 layer-3 suffix values per comparison. Full logprobs repeated at 40/40 widths. Both W7 and the integrated build matched 5/6 frozen wide token sequences. | Keep the ordered path in the lab. Mean warm TTFT increased from 24.41 to 34.15 ms across the forty widths. It also changes the ABI. |
 | [One edit near 256K](#keep-one-more-state-when-the-periodic-grid-misses-the-edit) | Saving a state near the end cut recomputation from 65,280 to 2,560 rows. Prefill took 49.25 → 2.06 s. | Include the scheduler change. The genuine 65,296-row append measured 1,363.3 → 1,355.3 tok/s. |
 | [Two equal short queries after earlier work](#matched-32k-replay-on-the-integrated-build) | With a 32K history, mean server TTFT fell from 119.52 to 45.55 ms. A simple pair was unchanged. | Include the narrow attention dispatch. |
 | [Two long histories](#two-different-long-histories-in-the-same-allocation) | Two warm requests with only 149 shared tokens ran together. Just 116 pages were free at the sampled low point. | Use two clients, 4,096-row chunks and eight slots for this tested workload. |
@@ -483,6 +483,92 @@ comparison. The two experiments started different processes. The
 lab executable is the same `03b5c71fc8a7` build as W2. The CUDA libraries
 were built with the same interface and digest prefixes `a6f9bf7574c2`
 and `0939273bafb9`. See `build/p13/{a25,a26}`.
+
+### All forty computed widths in the service
+
+Replay the same synthetic chat request after two different cache
+histories. Compare first pass and reuse **within each build** before
+comparing builds. Use the BASE executable and library from
+`75dc5f2de5` and the W7 pair identified above. The W7 executable
+uses the same base revision and its library uses `1edf88fed6` plus
+the lab changes. The intervening scheduler change concerns long
+histories and cannot affect these lengths. Keep the 1,537 threshold,
+65,536 context, one client and eight slots. Use greedy non-streaming
+requests with seed 42, thinking enabled at high effort, token IDs
+and five logprob alternatives.
+
+The [width table](results/p13-widths.csv) uses one observation per
+**measured** width in each build. The 40 inputs have 577–616 tokens.
+The first two start with zero hits. The rest share 32 template tokens.
+Every first pass computes more than 512 rows. Every selected replay
+reuses 576 tokens.
+
+| Rows computed on replay | How to prime the cache | Mean BASE TTFT ms | Mean W7 TTFT ms |
+|---:|---|---:|---:|
+| 1 | Cache a 589-token extension, then return to the frozen 577-token request | 13.65 | 20.85 |
+| 2–8 | Repeat the request immediately | 14.34 | 22.34 |
+| 9–16 | Repeat the request immediately | 18.81 | 27.55 |
+| 17–40 | On a separate server, use a 590-token primer with the same first 576 tokens | 29.67 | 40.35 |
+| 1–40 | Equal weight per width | 24.41 | 34.15 |
+
+An immediate repeat of the 577-token request actually hits 560
+tokens and computes 17. The turn delimiter at index 574 puts the
+turn boundary at `floor(575 / 16) * 16 = 560`. The longer conversation
+places a boundary at 576. Both builds then compute exactly one row
+on the original request. Its SHA-256 matches the first-pass request.
+The raw immediate-repeat measurement remains in the review kit.
+
+The two-token cap exposes a common chat opening. Both builds returned
+IDs `328, 19669` throughout. Compare all fields of the logprob object,
+including the alternatives at both positions.
+
+| First pass vs replay | BASE | W7 |
+|---|---:|---:|
+| Same generated IDs | 40/40 | 40/40 |
+| Same logprobs for the chosen tokens | 39/40 | 40/40 |
+| Same five candidate strings in the same order at both positions | 29/40 | 40/40 |
+| Same complete logprob object | 0/40 | 40/40 |
+| Different logprobs among candidates common to both lists | 310/397 | 0/400 |
+
+Each top-five list contained distinct strings. The largest BASE
+absolute logprob difference for a chosen token was 1.91e-6. For a
+shared candidate it was 0.23046875 at 31 rows. The two builds had
+different logprob objects at all 40 widths even on the first pass.
+W7 improves repeatability and changes the distribution. First-pass
+TTFT averaged 284.31 ms on BASE and 286.00 ms on W7.
+
+### Longer generations on eight widths
+
+For [eight requests](results/p13-generation.csv), change just the
+output cap to 96 and set the thinking budget to 48. Run fresh servers
+at widths 2, 8, 9, 16, 17, 24, 31 and 40. Keep the primers unchanged.
+There were 32 measured responses and eight primers. Each of the eight
+requests produced a distinct ID suffix after the opening two tokens.
+Five stopped at 59 tokens. Widths 2, 31 and 40 hit the cap at 96.
+This gives 583 generated tokens per set of eight. Every response
+had nonempty visible content.
+
+The ID arrays, parsed messages and finish reasons matched across both
+histories and builds. The full logprob objects matched on replay for
+0/8 on BASE and 8/8 on W7. They differed across builds for all eight.
+Mean replay TTFT was 22.50 and 32.12 ms respectively. These are
+single measurements per cell and do not establish a quality gain.
+
+Keep the strict top-five warnings. The server reported budget
+enforcement in all 32 responses. At zero-based position 51 each
+returned just `<|eom|>` (ID 200007) with logprob 0. The other
+2,300 positions had five entries each. Equality includes the
+singleton positions. An early analyzer also expected eight extra
+immediate repeats for widths served by separate primers. The actual
+schedule contains 40 calls. Rechecking the raw responses against
+the frozen requests resolved that counting error.
+
+Use the `replay-widths` clients in the review kit. Local sources are
+`build/p13/a28/results3`, `build/p13/a29/results` and
+`build/p13/a30/results`. The first two attempts at the short test
+ended on a client timer conversion error and the unexpected 17-row
+repeat. The short table uses only the fresh complete run and the
+separate one-row replay. The W7 patch remains outside the candidate.
 
 ## Reusing edited histories
 

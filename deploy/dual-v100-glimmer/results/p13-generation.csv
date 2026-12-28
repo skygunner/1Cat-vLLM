@@ -1,0 +1,9 @@
+width,prompt,base_first_hit,w7_first_hit,base_repeat_hit,w7_repeat_hit,completion_tokens,finish_reason,base_ids_equal,w7_ids_equal,base_logprobs_equal,w7_logprobs_equal,cross_first_ids_equal,cross_first_logprobs_equal,cross_repeat_ids_equal,cross_repeat_logprobs_equal,base_first_ttft_ms,w7_first_ttft_ms,base_repeat_ttft_ms,w7_repeat_ttft_ms,request_sha256
+2,578,0,0,576,576,96,length,true,true,false,true,true,false,true,false,275.8407,277.9539,14.3013,21.4385,11789732a2359e3092604ab4232d169a0376fb7a2a0aafac033641593729fecd
+8,584,0,0,576,576,59,stop,true,true,false,true,true,false,true,false,275.6492,281.1386,15.1988,23.1133,96af3e7bcb6560881777f25600059da39f5767a6981698beabebb826680f9cdd
+9,585,32,32,576,576,59,stop,true,true,false,true,true,false,true,false,276.4944,278.4914,18.2708,26.6433,d3e73032bee11e58c21b235325f869a391d3a594b26be129dbad5303271e9e96
+16,592,32,32,576,576,59,stop,true,true,false,true,true,false,true,false,278.3555,279.4877,23.6805,31.9207,e11ac25ee28b1fba869c324ea901854e41583303b816d09961641d9910d6f25a
+17,593,32,32,576,576,59,stop,true,true,false,true,true,false,true,false,282.8033,285.144,21.7834,35.1378,a1acf9f1d1f9b00dabfef6bca05f30ce5f1e2e3f3d329d552f0115054fab0fa1
+24,600,32,32,576,576,59,stop,true,true,false,true,true,false,true,false,289.0117,291.2072,21.8061,35.1153,6a8de781ff16237796b2b1b10d92e54ecbf40a752bcfb85b2164a76b00ceff2f
+31,607,32,32,576,576,96,length,true,true,false,true,true,false,true,false,288.7759,290.4999,30.5844,40.3833,aff7a3943754afcee1fe69a6214f4c8a0065c1134633673fb6cf83f613c3e8d7
+40,616,32,32,576,576,96,length,true,true,false,true,true,false,true,false,289.429,290.8049,34.4065,43.2378,dd53191b170f97b26500e930ce547c2a10cc2dc3fddef5d2ba4b6f0b34f0776a
