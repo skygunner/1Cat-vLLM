@@ -3,29 +3,42 @@
 set -euo pipefail
 source "$(dirname "$0")/lib/common.sh"
 
-# Production sizes must differ only in their total context limit.
-production_args() {
-  local size=$1 limit=$(($1 * 1024))
+model_dir=$MODEL_DIR
+dflash_dir=$DFLASH2_DIR
+# Exact profile identity: name, flags, slots, threshold, and untouched model paths.
+check_profile() {
+  local name=$1 concurrency=$2 chunk=$3 slots=$4 limit=$(( $5 * 1024 ))
+  local expected=(--tp 2 --mtp-steps 7 --max-context "$limit" --max-concurrency "$concurrency"
+    --prefill-chunk "$chunk" --gpu-memory-util 0.96 --kv-codec int8 --no-cudagraph)
   unset ONECAT_GLIMMER_PREFIX_SLOTS ONECAT_PARTS_MIN
-  load_profile "phase2-prefill-${size}k"
-  [[ $PROFILE_NAME == "phase2-prefill-${size}k" && $PROFILE_USE_DFLASH2 == 1 &&
-     $ONECAT_VISION == 0 && ${ONECAT_GLIMMER_PREFIX_SLOTS:-} == 8 &&
-     " ${PROFILE_ARGS[*]} " == *" --max-context $limit "* ]] || die "invalid ${size}K profile"
-  [[ $(printenv ONECAT_PARTS_MIN) == 1537 ]] || die "invalid ${size}K ONECAT_PARTS_MIN default"
-  printf '%q ' "${PROFILE_ARGS[@]/#$limit/CONTEXT}"
+  local max_tokens=$DEFAULT_MAX_TOKENS thinking_budget=$DEFAULT_THINKING_BUDGET
+  local enable_thinking=$DEFAULT_ENABLE_THINKING reasoning_effort=$DEFAULT_REASONING_EFFORT
+  load_profile "$name"
+  [[ $DEFAULT_MAX_TOKENS == "$max_tokens" && $DEFAULT_THINKING_BUDGET == "$thinking_budget" &&
+     $DEFAULT_ENABLE_THINKING == "$enable_thinking" && $DEFAULT_REASONING_EFFORT == "$reasoning_effort" ]] ||
+    die "$name changed generation settings"
+  [[ $PROFILE_NAME == "$name" && $PROFILE_USE_DFLASH2 == 1 && $ONECAT_VISION == 0 &&
+     ${ONECAT_GLIMMER_PREFIX_SLOTS:-} == "$slots" ]] || die "invalid $name profile"
+  [[ $(printenv ONECAT_PARTS_MIN) == 1537 ]] || die "invalid $name ONECAT_PARTS_MIN default"
+  [[ ${PROFILE_ARGS[*]} == "${expected[*]}" ]] || die "invalid $name arguments: ${PROFILE_ARGS[*]}"
+  [[ $MODEL_DIR == "$model_dir" && $DFLASH2_DIR == "$dflash_dir" ]] || die "$name changed model paths"
 }
-reference=$(production_args 256)
-for args in "$(production_args 128)" "$(production_args 192)"; do
-  [[ $args == "$reference" ]] || die "production arguments differ beyond --max-context"
+for size in 128 192 256; do check_profile "phase2-prefill-${size}k" 1 4096 8 "$size"; done
+check_profile p13-c2-256k 2 4096 8 256
+check_profile p13-c4-shared-256k 4 2560 16 256
+
+for name in phase2-prefill-256k p13-c2-256k p13-c4-shared-256k; do
+  for parts in 0 1025; do
+    got=$(
+      ONECAT_PARTS_MIN=$parts
+      load_profile "$name"
+      printenv ONECAT_PARTS_MIN
+    )
+    [[ $got == "$parts" ]] || die "$name ONECAT_PARTS_MIN=$parts override lost"
+  done
 done
-for parts in 1025 0; do
-  got=$(
-    ONECAT_PARTS_MIN=$parts
-    load_profile phase2-prefill-256k
-    printenv ONECAT_PARTS_MIN
-  )
-  [[ $got == "$parts" ]] || die "ONECAT_PARTS_MIN=$parts override lost"
-done
+[[ $DEFAULT_PROFILE == phase2-prefill-256k ]] ||
+  die 'production launch no longer defaults to C1'
 
 nvidia-smi() {
   case "$1" in
