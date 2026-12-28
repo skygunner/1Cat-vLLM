@@ -4,10 +4,11 @@ The [paired-history report](REPORT-PHASE12-VALIDATION.md) covers projections,
 normalization, D128 attention and the DFlash2 device traces. This report
 separates the API, workload and performance checks from the traced runs.
 
-## Decision
+## Decision at the end of the isolated trials
 
-Keep the P10 deployment intact. The P12 Responses change is committed
-and tested in isolation. No experimental GPU library was installed.
+These trials left P10 in place. The [production rollout](#production-rollout)
+below records the subsequent promotion. In the trial tables, “default”
+refers to the original engine threshold of 1025 rows.
 
 | Question | Finding | Disposition |
 |---|---|---|
@@ -333,8 +334,8 @@ Use the client in this checkout. The frozen client in the local archive
 predates `samehit`. Use the same isolated 64K profile as above, the
 updated executable `9ff69dcb63f1` and baseline library `353f5e1c08f2`.
 For each setting use two fresh processes, a new directory and the same
-server environment on both processes. For the first comparison unset
-`ONECAT_PARTS_MIN` on the servers. For the second set
+server environment on both processes. For the first comparison set
+`ONECAT_PARTS_MIN=1025` on the servers. For the second set
 `ONECAT_PARTS_MIN=1537` on both servers before they start.
 
 ```bash
@@ -485,10 +486,10 @@ For the 5219-token Chat input, the last step is 1123 rows after a
 1997-token Responses input stayed near 2778 prompt tokens/s. Each is
 a single comparison against the earlier frozen run.
 
-This is a **TP2 tuning candidate**. Set `ONECAT_PARTS_MIN=1537` only
-on the isolated process being measured. Unset it for the control.
-The existing model default and the deployment profile are unchanged.
-The data do not establish a TP4 or general GPU default. The raw table
+For an isolated reproduction with the production launcher, set
+`ONECAT_PARTS_MIN=1025` explicitly on the control and `1537` on the
+candidate. The model default remains 1025. The data do not establish
+a TP4 or general GPU default. The raw table
 and verification files are in `build/p12diag/p0/threshold/`.
 
 ### Track B
@@ -802,3 +803,64 @@ reproduced the [48-hit check](#reproduce-the-48-hit-case) with the final
 client. Probabilities differed at token 2 by default and matched at 1537.
 See `build/p12diag/p0/phasehttp/` for these short reruns. The long-context
 numbers above remain measurements of `9ff69dcb63f17878`.
+
+## Production rollout
+
+On 2026-12-28 the dual-V100 deployment adopted the P12 executable with
+the original SM70 backend. The release uses the Rust and CUDA source
+at `d9269ab54e`. The launcher now exports `ONECAT_PARTS_MIN=1537` for
+the shared 128K, 192K and 256K profiles. The 256K profile remains the
+default. The experimental projection, normalization and attention
+libraries stay outside the release.
+
+| Artifact | SHA-256 |
+|---|---|
+| Installed executable | `7911e62ffcc365beefdc6ebfecd424259106f055e82cc9102864313049f143d8` |
+| Unchanged SM70 library | `353f5e1c08f2328c7155e740000ff81ed815c7efc92dc0a8e1e9e4c72c7d49a8` |
+| Previous P10 executable | `ffb174f8d9df460bc16b10fb10f3c5756a23a704df3dab9637dd57f18360a827` |
+
+Run `bash deploy/dual-v100-glimmer/test-config.sh` from the repository
+root. The default assertion failed at 256K before the profile edit.
+After the change, all nine profile checks passed, including child-process
+visibility of the new setting and explicit overrides of 1025 and 0.
+
+The live check used the production launcher without a profile argument,
+an isolated log directory and authenticated loopback HTTP. The running
+process loaded the two release artifacts above and exported 1537.
+Its command line selected TP2, INT8 KV, 262144 total tokens, 4096-row
+chunks, dynamic DFlash2 up to K=7 and no CUDA graph. The Responses
+request for 17 + 25 returned `42` with status `completed`. It reported
+129 reasoning tokens out of 140 output tokens and a budget of 8192.
+
+Two fresh 256K launches received the [48-hit case](#reproduce-the-48-hit-case).
+Each request used the same synthetic JSON body in both histories, apart
+from the extra A3 in the second history. The launcher used its defaults
+for both. Both B3 requests computed 1183 rows. The 1537 threshold kept
+that step whole.
+
+| B request | Input tokens | Cache hits in both histories | Matching IDs | Matching full logprob records |
+|---|---:|---:|---:|---:|
+| B1 | 599 | 0 | 128/128 | 128/128 |
+| B2 | 915 | 0 | 128/128 | 128/128 |
+| B3 | 1231 | 48 | 128/128 | 128/128 |
+
+All three pairs finished at the length cap. The earlier 64K run also
+produced the same IDs, but its top-logprob records differed even on
+cold B1. Those runs differed in launch settings. Use the matched 256K
+pair to assess the effect of inserting A3. This check exercises a short
+replay under the 256K configuration. The long-input results above still
+refer to the earlier build. Local evidence lives under
+`build/p12diag/p0/{p12smoke,p12sameprod}/`. The test servers exited and
+the private `config.env` was unchanged.
+
+### Rollback
+
+For the earlier overlap policy alone, restart with
+`ONECAT_PARTS_MIN=1025`. To restore P10 on the test host, drain and stop
+the service, then verify the local snapshot with
+`(cd build/p12-release/rollback-ffb174f8d9df && sha256sum -c SHA256SUMS)`.
+Restore its `onecat` to `crates/target/release/onecat` by staging a copy
+in the same directory and renaming it into place. Use the 1025 override
+at startup. The backend is identical. The snapshot includes the original
+shared profile for comparison. The `deploy.sh rollback` command selects
+the older Phase 1 profile and leaves the executable in place.

@@ -6,16 +6,25 @@ source "$(dirname "$0")/lib/common.sh"
 # Production sizes must differ only in their total context limit.
 production_args() {
   local size=$1 limit=$(($1 * 1024))
-  unset ONECAT_GLIMMER_PREFIX_SLOTS
+  unset ONECAT_GLIMMER_PREFIX_SLOTS ONECAT_PARTS_MIN
   load_profile "phase2-prefill-${size}k"
   [[ $PROFILE_NAME == "phase2-prefill-${size}k" && $PROFILE_USE_DFLASH2 == 1 &&
      $ONECAT_VISION == 0 && ${ONECAT_GLIMMER_PREFIX_SLOTS:-} == 8 &&
      " ${PROFILE_ARGS[*]} " == *" --max-context $limit "* ]] || die "invalid ${size}K profile"
+  [[ $(printenv ONECAT_PARTS_MIN) == 1537 ]] || die "invalid ${size}K ONECAT_PARTS_MIN default"
   printf '%q ' "${PROFILE_ARGS[@]/#$limit/CONTEXT}"
 }
 reference=$(production_args 256)
 for args in "$(production_args 128)" "$(production_args 192)"; do
   [[ $args == "$reference" ]] || die "production arguments differ beyond --max-context"
+done
+for parts in 1025 0; do
+  got=$(
+    ONECAT_PARTS_MIN=$parts
+    load_profile phase2-prefill-256k
+    printenv ONECAT_PARTS_MIN
+  )
+  [[ $got == "$parts" ]] || die "ONECAT_PARTS_MIN=$parts override lost"
 done
 
 nvidia-smi() {

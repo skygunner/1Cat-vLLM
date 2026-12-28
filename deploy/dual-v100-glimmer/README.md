@@ -8,7 +8,8 @@ covers protocol and greedy verification experiments. The
 [P12 device checks](REPORT-PHASE12-VALIDATION.md) follow a rejected draft
 through the KV cache. The [P12 application checks](REPORT-PHASE12-ACCEPTANCE.md)
 compare fresh and reused prefixes, first-token latency and decode time.
-The P12 measurements use isolated builds. The deployed profile remains P10.
+The [P12 release](REPORT-PHASE12-ACCEPTANCE.md#production-rollout) uses the
+existing SM70 library. The production profiles now set `ONECAT_PARTS_MIN=1537`.
 
 ## Hardware scope and source history
 
@@ -45,14 +46,15 @@ The old `dual-v100-glimmer` branch remains a historical reference.
 See the [endpoint reference](../../docs/design/telemetry-endpoints.md)
 for discovery, telemetry and read-only checks.
 
-## Phase 3 runtime with the Phase 2 default profile
+## P12 runtime and production profiles
 
-The deployed P10 runtime at `22eef0df7d` retains #2203 and the KV budget fixes,
-adds #2204 TP2 prefill overlap with Gate-Up and Down reuse, and includes
-the P4 through P8 long INT8 Split-KV path. P10 retains a spare SWA snapshot
-for edited long prompts when slots allow. Earlier experiment branches
-are historical controls. Build the executable and library together.
-See the [acceptance record](REPORT-PHASE3.md#production-baseline).
+P12 retains [the integrated runtime](REPORT-PHASE3.md#production-baseline)
+with #2203, the KV budget fixes, #2204 TP2 overlap, Gate-Up and Down reuse,
+long INT8 Split-KV and the P10 spare SWA snapshot for edited prompts.
+P12 preserves public Harmony phases, clears stale offsets after JSON
+normalization, reports committed reasoning usage in Responses and applies
+the target's rounded logits during Glimmer greedy verification.
+Build the executable and library together.
 
 On two dedicated 16 GiB V100s at 250 W each, the default is
 [`phase2-prefill-256k`](profiles/phase2-prefill-256k.env). Use the repaired
@@ -63,6 +65,14 @@ graphs are off. HiCache uses automatic L2 with no explicit host budget.
 
 The three production sizes share [one configuration](profiles/phase2-prefill.sh).
 Only `--max-context` changes. The limit covers input and output together.
+The launcher considers two-part overlap from **1537 new rows in one
+prefill step**. A long prompt can have a shorter final step. On this TP2
+setup, keeping 1025–1536 rows together avoids splitting a step across
+two different SwiGLU rounding paths. Full 4096-row steps remain eligible.
+
+Set `ONECAT_PARTS_MIN=1025` in the environment or `config.env` and restart
+to restore the previous threshold. Set it to `0` to disable two-part
+overlap. The engine and other profiles keep their previous defaults.
 
 | Profile | Total context | Maximum templated input for 4096 output tokens |
 |---|---:|---:|
@@ -120,8 +130,10 @@ The switch checks the target files before stopping the recorded background
 process. It keeps the same binary and config.env. For a foreground server,
 stop it in its terminal first. If startup fails, inspect the plan and serve
 logs in `LOG_DIR` and run the opposite command. A switch selects that run only.
-Future launches without a profile use Phase 2. For a binary rollback, see
-[the report](REPORT-PHASE2.md); the original binary cannot run this 4096 chunk.
+Future launches without a profile use `phase2-prefill-256k`. See the
+[P12 rollback notes](REPORT-PHASE12-ACCEPTANCE.md#production-rollout) for the
+previous P10 executable. The [original Phase 1 binary](REPORT-PHASE2.md)
+cannot run the 4096-row chunk.
 
 The separate experimental controls are `phase2-fp16-128k` (FP16 KV)
 and `phase2-native-256k` (draft disabled).
