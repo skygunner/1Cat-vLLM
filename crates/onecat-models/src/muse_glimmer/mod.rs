@@ -547,8 +547,7 @@ impl MuseGlimmerRank {
             return Ok(());
         }
         let mult = self.shared.meta.output_multiplier;
-        let scaled_in = if !self.lm_head_scaled_in_weight && (mult - 1.0).abs() > 1e-6 && mult > 0.0
-        {
+        let scaled_in = if self.lm_input_needs_scaling() {
             let h = self.shared.hidden_size;
             let bytes = (num_rows as usize) * (h as usize) * 2;
             ops_mem::memcpy_d2d_async(
@@ -579,12 +578,27 @@ impl MuseGlimmerRank {
             0,
             stream,
         )?;
+        self.finish_exact_logits(num_rows, run_local_argmax, stream)
+    }
+
+    /// The part of `project_exact_logits` behind the projection.
+    pub(super) fn finish_exact_logits(
+        &self,
+        num_rows: i32,
+        run_local_argmax: bool,
+        stream: OnecatStream,
+    ) -> Result<()> {
         self.lm_head.apply_softcap_mask_and_local_argmax(
             num_rows,
             self.shared.meta.final_logit_softcapping,
             run_local_argmax,
             stream,
         )
+    }
+
+    pub(super) fn lm_input_needs_scaling(&self) -> bool {
+        let mult = self.shared.meta.output_multiplier;
+        !self.lm_head_scaled_in_weight && (mult - 1.0).abs() > 1e-6 && mult > 0.0
     }
 
     #[inline]
