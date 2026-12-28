@@ -10,8 +10,10 @@ through the KV cache. The [P12 application checks](REPORT-PHASE12-ACCEPTANCE.md)
 compare fresh and reused prefixes, first-token latency and decode time.
 The [P12 release](REPORT-PHASE12-ACCEPTANCE.md#production-rollout) uses the
 existing SM70 library. The production profiles now set `ONECAT_PARTS_MIN=1537`.
-The [P13 experiments](REPORT-PHASE13.md) measure tiny projections, edited
-appends and two long histories on the same pair of cards.
+The [P13 experiments](REPORT-PHASE13.md) measure small projections, edited
+prompts and concurrent long histories on the same pair of cards. The
+[P13 verification guide](REPORT-PHASE13-ACCEPTANCE.md) covers the isolated
+build and replay commands. P12 remains the production version.
 
 ## Hardware scope and source history
 
