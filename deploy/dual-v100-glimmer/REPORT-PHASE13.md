@@ -73,6 +73,33 @@ one byte per 64-bit packed word and failed stream synchronization.
 Its output was discarded. The corrected run uses the byte counts above
 and checks all four captured outputs. No model weights are in this report.
 
+### Isolating the K reduction
+
+For M = 9–40 P12 has eight warps accumulate disjoint parts of K and
+then add the partials. In the same 32-column cooperative kernel, change
+the split count from eight to one and launch 32 threads instead of 256.
+Keep the weights, activations, row tiling and ordered K groups. The
+result matches all 463-row reference suffixes on both ranks, including
+the 249 differences at M = 15. This isolates the reduction order for
+these widths. At M = 1–8 P12 uses another kernel. Routing those shapes
+through the single-warp control also restores the reference bits, but
+changes both the kernel and its partitioning.
+
+| Rows | P12 µs | Single warp µs | Tiled S µs |
+|---:|---:|---:|---:|
+| 1 | 23.83 | 163.15 | 132.81 |
+| 15 | 38.09 | 163.94 | 133.35 |
+| 40 | 55.48 | 213.04 | 167.48 |
+
+These are GPU 0 operator times with data from each TP rank. Warm up
+twice, then take the median of three CUDA event intervals of ten calls
+each, divided by ten. The table averages those per-call medians over
+two captures per rank. See the [80 shape and rank rows](results/p13-projections.csv)
+for first-capture counts and medians. Blank time fields indicate an
+untimed width. The repeat capture had the same difference counts.
+The unmodified relink reproduced P12. No single-warp route was enabled.
+Local build, link and run commands are in `build/p13/a05/src`.
+
 ### End-to-end replay
 
 Start a fresh 64K, concurrency-1 process per library. Submit each of the
@@ -87,13 +114,14 @@ the top five candidates. The first submission can already have a hit.
 | Tile | 5/6 | 0/6 | 6/6 | 17.49 | 405.5 |
 | S | 4/6 | 0/6 | 6/6 | 39.34 | 179.9 |
 | U | 5/6 | 3/6 | 6/6 | 39.24 | 177.9 |
+| V | 6/6 | 6/6 | 6/6 | 40.95 | 164.1 |
 
-All 72 requests returned HTTP 200. Timing uses both warm passes of pairs
+All 90 requests returned HTTP 200. Timing uses both warm passes of pairs
 1–4 and 6, each with 128 generated IDs. Divide 1,280 by their total
 predicted seconds. Pair 5 remains in the parity counts. It changed at
-token 74 in every arm and ended at 80 or 128 tokens. S also diverged
+token 74 in the first four arms and ended at 80 or 128 tokens. S also diverged
 at token 74 on pair 6. This differs from the earlier P12 diagnostic
-executable's results. Here all four arms used the same release binary.
+executable's results. Here all five arms used the same release binary.
 U matched all probabilities for 11 and 15 remaining rows. Its three
 shorter cases still differed at the first token. Applying either control
 throughout decode costs over half its throughput. Keep them isolated.
@@ -101,7 +129,17 @@ throughout decode costs over half its throughput. Keep them isolated.
 Local runners and records are `build/p13/a03/src/{build,run}.sh`,
 `build/p13/a04/run.sh`, `a04/comparisons.tsv` and `a04/validation.tsv`.
 The mapped library SHA-256 prefixes are `353f5e1c08f2`, `43de5ff204af`,
-`5ad7507d1488` and `045f4d6cf809`, in table order.
+`5ad7507d1488`, `045f4d6cf809` and `8668d83c4e88`, in table order.
+
+V extends U by letting single-sequence INT8 GQA16 D128 attention use
+the diagnostic tiled prefill calculation for queries of 1–8 tokens.
+All 18 responses reached 128 tokens. The first and repeat probability
+objects matched for all six pairs, including the three pairs where U
+still differed. Pair 6 changed at token 74 against the frozen external
+reference. Internal repeatability does not establish agreement with
+other decoding paths. The cost of applying these changes through
+verification and decode rules out enabling V. The raw comparison is
+in `build/p13/a06/comparisons.tsv`.
 
 ## Long-context attention
 
