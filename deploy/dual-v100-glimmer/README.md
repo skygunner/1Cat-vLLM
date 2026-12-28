@@ -36,7 +36,7 @@ test host. This distribution defaults to `$HOME/models`. Set the paths in
 | Glimmer budget fix, `0b7c296122` | Accounting follows the packed weight layout and draft copies. Check other devices with the same model layout. | The resulting KV capacity depends on available memory and backend allocations. |
 | #2204, `38c58f6bc4` and `622d2925be` | Glimmer TP2/TP4 communication overlap requires a compatible peer-copy path. | Measured here only on TP2 with NVLink. At 256K the paired P9 append was 0.59% slower than whole chunks. |
 | Gate-Up and Down reuse, `6cc89cba25` and `43be47afb6` | Reuses unpacked weights across two parts when the corresponding scratch buffers fit. | Requires the two-part path. The Down variant uses DFlash-2 scratch. |
-| D128 attention, `f92cbeabe5` | The SM70 kernel can run on either rank independently. | The long split policy targets causal INT8 KV, GQA16, one KV head and block 16. Retune on other SM counts and architectures. |
+| D128 attention, `f92cbeabe5` | The SM70 kernel can run on either rank independently. | The #2261 revision uses the stream SM count, query tiles and workspace for global causal INT8 KV with block size 16. |
 | Deployment profiles | Use the measurements as a starting point. | GPU checks, power limits, chunk sizes, KV budget and context limits target two 16 GiB V100 SXM2 cards. |
 
 Only the dual-V100 setup was measured here. Other GPUs require their own
@@ -55,7 +55,13 @@ The old `dual-v100-glimmer` branch remains a historical reference.
 See the [endpoint reference](../../docs/design/telemetry-endpoints.md)
 for discovery, telemetry and read-only checks.
 
-## P12 runtime and production profiles
+## P13.1 runtime and production profiles
+
+P13.1 includes the [P13 changes](REPORT-PHASE13-ACCEPTANCE.md) and the
+[revised D128 planner](https://github.com/1CatAI/1CatRT/pull/2261).
+The default 192K profile supports 163840 templated input tokens when reserving
+32768 positions for output. Select 256K explicitly for larger prompts.
+The standalone RC1 kit keeps its own defaults.
 
 P12 retains [the integrated runtime](REPORT-PHASE3.md#production-baseline)
 with #2203, the KV budget fixes, #2204 TP2 overlap, Gate-Up and Down reuse,
@@ -66,7 +72,7 @@ the target's rounded logits during Glimmer greedy verification.
 Build the executable and library together.
 
 On two dedicated 16 GiB V100s at 250 W each, the default is
-[`phase2-prefill-256k`](profiles/phase2-prefill-256k.env). Use the repaired
+[`phase2-prefill-192k`](profiles/phase2-prefill-192k.env). Use the repaired
 build (budget fix `9c3bc5d3d7` or its descendant) and matching SM70 library.
 TP2 uses INT8 KV, dynamic DFlash-2 (K≤7), prefill chunk 4096, GPU memory
 utilization 0.96 and eight prefix slots. Concurrency is one. Vision and CUDA
@@ -86,8 +92,8 @@ overlap. The engine and other profiles keep their previous defaults.
 | Profile | Total context | Maximum templated input for 4096 output tokens |
 |---|---:|---:|
 | `phase2-prefill-128k` | 131072 | 126976 |
-| `phase2-prefill-192k` | 196608 | 192512 |
-| `phase2-prefill-256k` (default) | 262144 | 258048 |
+| `phase2-prefill-192k` (default) | 196608 | 192512 |
+| `phase2-prefill-256k` | 262144 | 258048 |
 
 The suffix gives the exact total in units of 1024 tokens. Include the chat
 template in the input count and allow for both reasoning and visible output.
@@ -120,7 +126,7 @@ bash deploy/dual-v100-glimmer/start-server.sh phase2-prefill-192k
 bash deploy/dual-v100-glimmer/start-server.sh phase2-prefill-256k
 ```
 
-Omitting the profile selects 256K. A normal launch
+Omitting the profile selects 192K. A normal launch
 requires both cards and the port to be free. A running trial with the same
 arguments needs no restart. Keep host paths in the ignored `config.env`.
 
@@ -132,14 +138,14 @@ at a time from the repository root:
 
 ```bash
 bash deploy/dual-v100-glimmer/deploy.sh rollback  # Phase 1 production-192k
-bash deploy/dual-v100-glimmer/deploy.sh restore   # Phase 2 phase2-prefill-256k
+bash deploy/dual-v100-glimmer/deploy.sh restore   # Phase 2 phase2-prefill-192k
 ```
 
 The switch checks the target files before stopping the recorded background
 process. It keeps the same binary and config.env. For a foreground server,
 stop it in its terminal first. If startup fails, inspect the plan and serve
 logs in `LOG_DIR` and run the opposite command. A switch selects that run only.
-Future launches without a profile use `phase2-prefill-256k`. See the
+Future launches without a profile use `phase2-prefill-192k`. See the
 [P12 rollback notes](REPORT-PHASE12-ACCEPTANCE.md#production-rollout) for the
 previous P10 executable. The [original Phase 1 binary](REPORT-PHASE2.md)
 cannot run the 4096-row chunk.
@@ -187,7 +193,7 @@ DEFAULT_THINKING_BUDGET=8192
 ```
 
 The output allowance covers reasoning and the final answer together.
-The server clamps it to the remaining context. At 258048 input tokens
+The server clamps it to the remaining context. At 192512 input tokens
 the default profile has 4096 positions left. On Chat Completions,
 `max_completion_tokens` or `max_tokens` overrides the output default.
 Use `reasoning_effort` to change the template strength and

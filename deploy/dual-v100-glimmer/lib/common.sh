@@ -37,7 +37,7 @@ PIDFILE="${LOG_DIR}/onecat-serve.pid"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-DEFAULT_PROFILE=phase2-prefill-256k
+DEFAULT_PROFILE=phase2-prefill-192k
 FALLBACK_PROFILE=production-192k
 
 load_profile() {

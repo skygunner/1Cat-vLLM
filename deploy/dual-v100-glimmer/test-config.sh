@@ -27,7 +27,7 @@ for size in 128 192 256; do check_profile "phase2-prefill-${size}k" 1 4096 8 "$s
 check_profile p13-c2-256k 2 4096 8 256
 check_profile p13-c4-shared-256k 4 2560 16 256
 
-for name in phase2-prefill-256k p13-c2-256k p13-c4-shared-256k; do
+for name in phase2-prefill-192k phase2-prefill-256k p13-c2-256k p13-c4-shared-256k; do
   for parts in 0 1025; do
     got=$(
       ONECAT_PARTS_MIN=$parts
@@ -37,8 +37,8 @@ for name in phase2-prefill-256k p13-c2-256k p13-c4-shared-256k; do
     [[ $got == "$parts" ]] || die "$name ONECAT_PARTS_MIN=$parts override lost"
   done
 done
-[[ $DEFAULT_PROFILE == phase2-prefill-256k ]] ||
-  die 'production launch no longer defaults to C1'
+[[ $DEFAULT_PROFILE == phase2-prefill-192k ]] ||
+  die 'expected the 192K single-client production profile'
 
 nvidia-smi() {
   case "$1" in
