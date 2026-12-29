@@ -83,7 +83,7 @@ remote() {
     local url refs expected actual
     for url in "$(git remote get-url --all fork)" "$(git remote get-url --push --all fork)"; do
         case "$url" in
-          https://github.com/skygunner/1Cat-vLLM.git|git@github.com:skygunner/1Cat-vLLM.git) ;;
+          https://github.com/tarnik-ai/1CatRT.git|git@github.com:tarnik-ai/1CatRT.git) ;;
           *) fail 'unexpected fork URL or multiple destinations' ;;
         esac
     done

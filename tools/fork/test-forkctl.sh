@@ -44,6 +44,14 @@ reject "$ctl" verify upstream HEAD "$base"
 reject "$ctl" verify "$base" upstream "$build"
 reject "$ctl" deployed
 reject "$ctl" remote
+# Serve the fixture's refs locally, without contacting GitHub.
+printf 'exec git upload-pack .\n' >mock-ssh
+export GIT_SSH_COMMAND='sh ./mock-ssh' GIT_SSH_VARIANT=simple
+git remote add fork git@github.com:tarnik-ai/1CatRT.git
+"$ctl" remote >/dev/null
+git remote set-url --push fork git@github.com:1CatAI/1CatRT.git
+reject "$ctl" remote
+grep -q 'unexpected fork URL' err
 echo stale >>PATCHES.md
 reject "$ctl" check
 "$ctl" render >PATCHES.md

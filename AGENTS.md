@@ -5,7 +5,7 @@
 
 ## Fork maintenance
 
-For changes on the skygunner fork, read [the integration guide](docs/fork/README.md)
+For changes on the tarnik-ai/1CatRT fork, read [the integration guide](docs/fork/README.md)
 and [patch ledger](PATCHES.md) before integrating upstream, promoting a build or
 following up a contribution. Keep fork governance and deployment customizations
 out of direct upstream PRs. Preserve the requested service state.
