@@ -1,6 +1,6 @@
 # 1CatRT 分支维护手册
 
-[早期 main 快照记录](evidence/tarnik-1.md) · [探测接口](../design/telemetry-endpoints.md) · [请求级 KV 隔离](cache-salt.md)
+[早期 main 快照记录](evidence/tarnik-1.md) · [探测接口](../design/telemetry-endpoints.md) · [请求级 KV 隔离](cache-salt.md) · [全项目只读审计（2026-12-30）](evidence/audit-2026-12-30.md)
 
 ## 发布规则
 
