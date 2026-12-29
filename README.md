@@ -1,3 +1,5 @@
+> **1CatRT Tarnik** is an independent fork of [1CatRT](https://github.com/1CatAI/1CatRT) maintained by skygunner. See [fork changes](PATCHES.md) and [license terms](LICENSE).
+
 <pre align="center">
  ▄    ▄    ▄   ▄▄       ▄  ▄▄▄  ▄▄▄▄▄
 █▀█▄▄█▀█  ▀█  █▀ ▀ ▄▄  ▄█▄ █  █   █&#32;&#32;

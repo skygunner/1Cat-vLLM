@@ -300,7 +300,8 @@ pub async fn onecat_status_handler(State(state): State<ServeState>) -> Json<Valu
     Json(json!({
         "schema_version": "1cat-status/v1",
         "runtime": "1cat-vllm-v2",
-        "engine_version": env!("CARGO_PKG_VERSION"),
+        "engine": crate::telemetry::ENGINE,
+        "engine_version": crate::telemetry::ENGINE_VERSION,
         "sleeping": state.engine.is_sleeping(),
         "ready_secs": st.ready_secs,
         "devices": plan.devices,

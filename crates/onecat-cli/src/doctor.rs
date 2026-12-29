@@ -175,6 +175,7 @@ fn build_doctor_report(
     let resolved_path_str = resolved_lib.map(|p| p.display().to_string());
     let json_payload = json!({
         "schema_version": "onecat-doctor/v1",
+        "engine": "1CatRT Tarnik",
         "engine_version": env!("CARGO_PKG_VERSION"),
         "abi_version": abi,
         "backend": {
@@ -219,7 +220,7 @@ pub(crate) fn run_doctor(min_sm_clock: i32, json_out: bool) -> Result<()> {
     }
 
     println!(
-        "=== 1CatRT {} Hardware & Backend Doctor ===",
+        "=== 1CatRT Tarnik {} Hardware & Backend Doctor ===",
         env!("CARGO_PKG_VERSION")
     );
     println!(
@@ -289,7 +290,7 @@ pub(crate) fn run_doctor(min_sm_clock: i32, json_out: bool) -> Result<()> {
 
     if report.warnings.is_empty() {
         println!(
-            "\n[DOCTOR PASS] All {} GPUs healthy and ready for 1CatRT {}.",
+            "\n[DOCTOR PASS] All {} GPUs healthy and ready for 1CatRT Tarnik {}.",
             gpus.len(),
             env!("CARGO_PKG_VERSION")
         );

@@ -439,10 +439,10 @@ pub async fn serve_http_with_ops(
     let app = build_router_from_state(state);
     let listener = port.listen()?;
     let addr = listener.local_addr()?;
-    info!(%addr, model = %served_name, version = env!("CARGO_PKG_VERSION"), "1Cat-vLLM API server listening");
+    info!(%addr, model = %served_name, version = env!("CARGO_PKG_VERSION"), "1CatRT Tarnik API server listening");
     println!(
         concat!(
-            "[1Cat-vLLM ",
+            "[1CatRT Tarnik ",
             env!("CARGO_PKG_VERSION"),
             " SERVE] listening on http://{} (model={}, endpoints: /health, /ready, /v1/models, /v1/chat/completions, /v1/completions, /v1/embeddings, /v1/responses, /v1/messages, /v1/messages/count_tokens, /v1/1cat/status, /v1/sm70/acceleration, /v1/radix_digest, /v1/sleep, /v1/wake, /v1/sleep_status, /v1/load_lora_adapter, /v1/unload_lora_adapter, /tokenize, /metrics, /props, /version, /v1/telemetry, /v1/usage, /api/tags, /api/ps, /api/show, /api/v1/models)"
         ),

@@ -90,8 +90,8 @@ fn telemetry_reports_real_counters_and_never_exposes_paths_or_keys() {
     assert_eq!(value["status"], "ok");
     assert_eq!(value["service"], "1cat-vllm-v2");
     // `/props` and `/v1/telemetry` report the same engine identity.
-    assert_eq!(value["engine"], "1CatRT");
-    assert_eq!(build_props(&base)["engine"], "1CatRT");
+    assert_eq!(value["engine"], "1CatRT Tarnik");
+    assert_eq!(build_props(&base)["engine"], "1CatRT Tarnik");
     // Props-derived model facts share names and sources with `/props`.
     assert_eq!(value["prefill"], 4096);
     assert_eq!(value["parallel"], 32);
@@ -181,7 +181,7 @@ fn props_matches_llama_cpp_shape() {
     assert_eq!(props["default_generation_settings"]["n_ctx"], 262_144);
     assert_eq!(props["model_alias"], "glimmer");
     assert_eq!(props["modalities"]["vision"], false);
-    assert_eq!(props["engine"], "1CatRT");
+    assert_eq!(props["engine"], "1CatRT Tarnik");
     assert_eq!(props["engine_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(props["build_info"], env!("CARGO_PKG_VERSION"));
     assert_eq!(props["version"], env!("CARGO_PKG_VERSION"));
@@ -301,6 +301,7 @@ fn lm_studio_models_report_real_context_and_vision() {
 
 #[test]
 fn version_payload_reports_crate_version() {
+    assert!(env!("CARGO_PKG_VERSION").contains("+tarnik."));
     assert_eq!(version_payload()["version"], env!("CARGO_PKG_VERSION"));
 }
 

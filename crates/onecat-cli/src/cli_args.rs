@@ -133,8 +133,8 @@ impl SchedulerCliArgs {
 #[derive(Parser, Debug)]
 #[command(
     name = "onecat",
-    version,
-    about = "1CatRT — Pure Rust + AOT CUDA SM70 (Tesla V100) Inference Engine"
+    version = concat!(env!("CARGO_PKG_VERSION"), " (1CatRT Tarnik)"),
+    about = "1CatRT Tarnik — Pure Rust + AOT CUDA SM70 (Tesla V100) Inference Engine"
 )]
 pub(crate) struct Cli {
     #[command(subcommand)]

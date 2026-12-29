@@ -636,3 +636,11 @@ fn invalid_short_prompt_flag_combinations_are_startup_errors() {
         }
     }
 }
+
+#[test]
+fn version_distinguishes_the_fork() {
+    let output = Cli::try_parse_from(["onecat", "--version"]).unwrap_err();
+    assert_eq!(output.kind(), clap::error::ErrorKind::DisplayVersion);
+    assert!(output.to_string().contains("+tarnik."));
+    assert!(output.to_string().contains("1CatRT Tarnik"));
+}

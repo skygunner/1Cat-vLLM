@@ -438,11 +438,11 @@ pub async fn serve_router(config: RouterConfig) -> Result<()> {
         balance_threshold = config.balance_threshold,
         hash_kind = state.hash_kind(),
         version = env!("CARGO_PKG_VERSION"),
-        "1Cat-vLLM Prefix-Aware DP Router listening"
+        "1CatRT Tarnik Prefix-Aware DP Router listening"
     );
     println!(
         concat!(
-            "[1Cat-vLLM ",
+            "[1CatRT Tarnik ",
             env!("CARGO_PKG_VERSION"),
             " ROUTER] listening on http://{} (workers={}, balance_threshold={}, hash_kind={})"
         ),
