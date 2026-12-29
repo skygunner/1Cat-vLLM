@@ -3,6 +3,13 @@
 > Applies to **all** AI-assisted contributions to `1CatAI/1Cat-vLLM` (V2: Pure-Rust 2024 + AOT SM70 CUDA 12.8).
 > Legacy V1 (Python/PyTorch) is archived read-only on `release/v1.6` / `v1.6.1`; **zero Python (`.py`) files or `libtorch` dependencies are permitted on V2**.
 
+## Fork maintenance
+
+For changes on the skygunner fork, read [the integration guide](docs/fork/README.md)
+and [patch ledger](PATCHES.md) before integrating upstream, promoting a build or
+following up a contribution. Keep fork governance and deployment customizations
+out of direct upstream PRs. Preserve the requested service state.
+
 ## 1. Contribution Policy
 
 ### Duplicate-work checks
