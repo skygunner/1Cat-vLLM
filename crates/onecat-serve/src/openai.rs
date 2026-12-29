@@ -182,6 +182,7 @@ pub async fn chat_completions_handler(
             session_id: hash_session_key(req.session_id.as_deref().or(req.user.as_deref())),
         },
     );
+    sampling.cache_salt = req.cache_salt;
     sampling.ignore_eos = req.ignore_eos.unwrap_or(false);
     let seeds = derive_choice_seeds(req.seed, sampling.n);
     let active_mask_constraint =

@@ -143,7 +143,7 @@ impl ContinuousScheduler {
         self.prompt_keys.with(
             tokens_for_keys(&req.prompt_tokens, end, self.mtp_prefix_next),
             &req.vision_images,
-            req.lora_hash(),
+            req.prefix_scope(),
             self.kv_pool.block_size(),
             self.mtp_prefix_next,
             |keys| keys.last().copied(),

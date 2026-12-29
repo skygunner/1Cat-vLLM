@@ -189,7 +189,7 @@ impl ContinuousScheduler {
         let Some(boundary_hash) = self.prompt_keys.with(
             &seq.all_tokens[..end],
             &seq.req.vision_images,
-            seq.req.lora_hash(),
+            seq.req.prefix_scope(),
             bs,
             false,
             |keys| keys.last().copied(),

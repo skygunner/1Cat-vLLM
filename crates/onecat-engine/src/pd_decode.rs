@@ -205,7 +205,7 @@ impl PdOrchestrator {
             .cmd_peek_prefix(
                 req.prompt_tokens.clone(),
                 req.vision_images.clone(),
-                req.lora_hash(),
+                req.prefix_scope(),
             )
             .await
             .unwrap_or(0);
@@ -350,7 +350,7 @@ impl PdOrchestrator {
                 seq_id: req.id,
                 prompt_tokens: req.prompt_tokens.clone(),
                 vision_images: req.vision_images.clone(),
-                lora_hash: req.lora_hash(),
+                lora_hash: req.prefix_scope(),
                 src_parities: prefill_resp.block_parities.clone(),
             };
             match self.cmd_reserve_decode(spec).await {

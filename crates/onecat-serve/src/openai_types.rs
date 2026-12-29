@@ -109,8 +109,21 @@ impl ChatMessage {
     }
 }
 
+fn parse_cache_salt<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<onecat_engine::request::CacheSalt>, D::Error> {
+    use serde::de::Error;
+    let value = String::deserialize(deserializer)
+        .map_err(|_| D::Error::custom("cache_salt must be a string"))?;
+    onecat_engine::request::CacheSalt::parse(&value)
+        .map(Some)
+        .map_err(D::Error::custom)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChatCompletionRequest {
+    #[serde(default, alias = "cache_namespace", deserialize_with = "parse_cache_salt")]
+    pub cache_salt: Option<onecat_engine::request::CacheSalt>,
     pub model: Option<String>,
     pub messages: Vec<ChatMessage>,
     pub temperature: Option<f32>,
@@ -423,6 +436,7 @@ pub struct CompletionResponse {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelCard {
+    pub supported_parameters: &'static [&'static str],
     pub id: String,
     pub object: &'static str,
     pub created: u64,

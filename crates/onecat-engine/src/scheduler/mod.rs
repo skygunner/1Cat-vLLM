@@ -982,7 +982,7 @@ impl ContinuousScheduler {
         let resident = self.peek_resident_hashes(
             &w.req.prompt_tokens,
             &w.req.vision_images,
-            w.req.lora_hash(),
+            w.req.prefix_scope(),
         );
         if resident.len() >= replay_blocks
             && self.peek_matched_prefix_blocks(&resident) >= replay_blocks
@@ -1137,7 +1137,7 @@ impl ContinuousScheduler {
                 seq_id,
                 &req.prompt_tokens,
                 &req.vision_images,
-                req.lora_hash(),
+                req.prefix_scope(),
             ) {
                 Ok(res) => res,
                 Err(e) => {

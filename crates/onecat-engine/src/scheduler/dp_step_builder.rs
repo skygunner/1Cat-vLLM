@@ -227,7 +227,7 @@ impl DpLockstepScheduler {
         let kv_len = seq.kv_len;
         let reg_ok = self.partitions[dst_dp]
             .kv_pool
-            .register_sequence(victim_id, &seq.all_tokens, false)
+            .register_sequence_for_lora(victim_id, &seq.all_tokens, false, seq.req.prefix_scope())
             .is_ok();
         let mut tmp_slots = Vec::new();
         let alloc_ok = reg_ok

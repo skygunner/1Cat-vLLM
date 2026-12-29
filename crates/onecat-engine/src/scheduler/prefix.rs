@@ -416,7 +416,7 @@ impl ContinuousScheduler {
         }
         if self.kv_pool.has_hicache() {
             let m =
-                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.lora_hash());
+                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
             if self.hybrid_cache.is_some() {
                 let l1_reuse = self.peek_matched_prefix_blocks(&m.hashes[..m.l1_blocks]);
                 let l2_reuse = self
@@ -428,14 +428,14 @@ impl ContinuousScheduler {
         }
         if self.hybrid_cache.is_some() {
             let resident =
-                self.peek_resident_hashes(&req.prompt_tokens, &req.vision_images, req.lora_hash());
+                self.peek_resident_hashes(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
             let reusable = self.peek_matched_prefix_blocks(&resident);
             (reusable, 0, resident.len())
         } else {
             let kv_blocks = self.match_req_prefix_blocks(
                 &req.prompt_tokens,
                 &req.vision_images,
-                req.lora_hash(),
+                req.prefix_scope(),
             );
             (kv_blocks, 0, kv_blocks)
         }
@@ -624,7 +624,7 @@ impl ContinuousScheduler {
         }
         if self.kv_pool.has_hicache() {
             let m =
-                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.lora_hash());
+                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
             let l1_matched = self.peek_matched_prefix_blocks(&m.hashes[..m.l1_blocks]);
             let newly_pinned = self
                 .kv_pool
@@ -650,7 +650,7 @@ impl ContinuousScheduler {
             return fits(free, newly_pinned + effective_l2 + min_new_blocks);
         }
         let resident =
-            self.peek_resident_hashes(&req.prompt_tokens, &req.vision_images, req.lora_hash());
+            self.peek_resident_hashes(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
         let matched_blocks = self.peek_matched_prefix_blocks(&resident);
         let newly_pinned = self
             .kv_pool
@@ -691,7 +691,7 @@ impl ContinuousScheduler {
         let next = usize::from(self.mtp_prefix_next);
         for peer in &mut self.running {
             let peer_prompt = &peer.req.prompt_tokens;
-            if peer.req.lora_hash() != tenant || peer_prompt.len() <= bs {
+            if peer.req.prefix_scope() != tenant || peer_prompt.len() <= bs {
                 continue;
             }
             let common_toks = common_multimodal_prefix_len(

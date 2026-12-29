@@ -155,6 +155,8 @@ pub struct PdSamplingWire {
     #[serde(default)]
     pub ignore_eos: bool,
     pub session_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_salt: Option<crate::request::CacheSalt>,
 }
 
 impl PdSamplingWire {
@@ -174,6 +176,7 @@ impl PdSamplingWire {
             stop_token_ids: p.stop_token_ids.clone(),
             ignore_eos: p.ignore_eos,
             session_id: p.session_id,
+            cache_salt: p.cache_salt,
         }
     }
 
@@ -196,6 +199,7 @@ impl PdSamplingWire {
             top_logprobs: self.top_logprobs,
             n: 1,
             session_id: self.session_id,
+            cache_salt: self.cache_salt,
         }
     }
 }

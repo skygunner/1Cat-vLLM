@@ -363,7 +363,7 @@ impl DpLockstepScheduler {
                 .map(|item| {
                     let (matched, _) = self
                         .prefix_dir
-                        .estimate_best_match(&item.req.prompt_tokens, 0);
+                        .estimate_best_match(&item.req.prompt_tokens, item.req.prefix_scope());
                     item.req.prompt_tokens.len().saturating_sub(matched)
                 })
                 .sum();
@@ -433,7 +433,7 @@ impl DpLockstepScheduler {
                     &item.req.vision_images,
                     self.cfg.block_size,
                 );
-                let (matched, grp_hash) = self.prefix_dir.estimate_best_match(&ptoks, 0);
+                let (matched, grp_hash) = self.prefix_dir.estimate_best_match(&ptoks, item.req.prefix_scope());
                 let uncached = item.req.prompt_tokens.len().saturating_sub(matched);
                 WaitingOrderKey {
                     lane: if item.is_preempted() {
@@ -481,7 +481,7 @@ impl DpLockstepScheduler {
                 if s.req.prompt_tokens.len() >= sib_min_uncached {
                     let salted =
                         vision_salted_prefix_tokens(&s.req.prompt_tokens, &s.req.vision_images, bs);
-                    let fp = sibling_prefix_fingerprint(&salted, bs);
+                    let fp = sibling_prefix_fingerprint(&salted, bs, s.req.prefix_scope());
                     if fp != 0 {
                         active_sibling_fps.insert(fp);
                     }
@@ -508,7 +508,7 @@ impl DpLockstepScheduler {
                 &item_ref.req.vision_images,
                 bs,
             );
-            let sib_fp = sibling_prefix_fingerprint(&salted, bs);
+            let sib_fp = sibling_prefix_fingerprint(&salted, bs, item_ref.req.prefix_scope());
             if !is_preempted
                 && sib_fp != 0
                 && key.uncached_tokens >= sib_min_uncached
@@ -518,7 +518,7 @@ impl DpLockstepScheduler {
             }
             let decision = self
                 .prefix_dir
-                .route(&salted, 0, &loads, self.cfg.max_slots_per_dp);
+                .route(&salted, item_ref.req.prefix_scope(), &loads, self.cfg.max_slots_per_dp);
             let Some(mut decision) = decision else {
                 break;
             };
@@ -658,7 +658,7 @@ impl DpLockstepScheduler {
             self.cfg.block_size,
         );
         let (cached_tokens, parent_prefix_hash) = self.attach_admitted_prefix(
-            seq_id,
+            &req,
             &prefix_tokens,
             target_dp,
             req_slot,
@@ -721,7 +721,7 @@ impl DpLockstepScheduler {
             );
             let commit_tokens = salted_commit.as_ref();
             let full_blocks = commit_tokens.len() / self.cfg.block_size;
-            let key = PrefixKey::from_tokens(commit_tokens, self.cfg.block_size);
+            let key = PrefixKey::from_tokens_for_lora(commit_tokens, self.cfg.block_size, seq.req.prefix_scope());
             let tip_hash = key.block_hashes.last().copied().unwrap_or(0);
             if tip_hash != 0
                 && self

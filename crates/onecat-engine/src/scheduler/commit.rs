@@ -372,7 +372,7 @@ impl ContinuousScheduler {
                 .iter()
                 .any(|&(idx, start, committed_end, planned_cp)| {
                     let active = &self.running[idx];
-                    if cand.lora_hash() != active.req.lora_hash() {
+                    if cand.prefix_scope() != active.req.prefix_scope() {
                         return false;
                     }
                     let target_end = planned_cp.unwrap_or(committed_end);

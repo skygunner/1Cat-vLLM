@@ -80,6 +80,43 @@ pub trait TokenMaskProvider: Send + Sync {
     }
 }
 
+/// Opaque request namespace. Only the digest crosses the prefill/decode wire.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct CacheSalt([u8; 32]);
+
+impl std::fmt::Debug for CacheSalt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CacheSalt([redacted])")
+    }
+}
+
+impl CacheSalt {
+    pub fn parse(value: &str) -> Result<Self, &'static str> {
+        if value.len() > 256 || value.trim().is_empty() {
+            return Err("cache_salt must be a non-blank string of 1 to 256 UTF-8 bytes");
+        }
+        let mut digest = [0; 32];
+        digest.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, value.as_bytes()).as_ref());
+        Ok(Self(digest))
+    }
+
+    /// The radix, state snapshots and offload directories share a u64 tenant.
+    /// Keep the ordinary root and monotonically assigned LoRA IDs unchanged.
+    pub fn namespace(salt: Option<Self>, adapter: u64) -> u64 {
+        let Some(salt) = salt else { return adapter };
+        let mut bytes = [0u8; 8];
+        if adapter == 0 {
+            bytes.copy_from_slice(&salt.0[..8]);
+        } else {
+            let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+            hash.update(&salt.0);
+            hash.update(&adapter.to_le_bytes());
+            bytes.copy_from_slice(&hash.finish().as_ref()[..8]);
+        }
+        u64::from_le_bytes(bytes) | (1 << 63)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SamplingParams {
     pub temperature: f32,
@@ -101,6 +138,8 @@ pub struct SamplingParams {
     /// Optional stable caller/session fingerprint (hashed from OpenAI `user` / `session_id` or
     /// Anthropic `metadata.user_id`) for SGLang-style per-session 2-turn soft radix protection.
     pub session_id: Option<u64>,
+    /// Cache identity only. Never part of sampling, the session key or the model input.
+    pub cache_salt: Option<CacheSalt>,
 }
 
 impl Default for SamplingParams {
@@ -123,6 +162,7 @@ impl Default for SamplingParams {
             top_logprobs: 0,
             n: 1,
             session_id: None,
+            cache_salt: None,
         }
     }
 }
@@ -408,8 +448,8 @@ pub struct GenerateRequest {
 }
 
 impl GenerateRequest {
-    pub(crate) fn lora_hash(&self) -> u64 {
-        self.lora_adapter.as_ref().map_or(0, |a| a.cache_id())
+    pub(crate) fn prefix_scope(&self) -> u64 {
+        CacheSalt::namespace(self.sampling.cache_salt, self.lora_adapter.as_ref().map_or(0, |a| a.cache_id()))
     }
 }
 

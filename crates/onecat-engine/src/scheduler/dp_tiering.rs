@@ -12,7 +12,7 @@ use onecat_kv::{DpRoutingDecision, KvBackingStore, PrefixKey};
 use onecat_ops::{CompiledKvTransfer, OnecatKvTransferKind};
 use tracing::warn;
 
-use crate::request::{FinishReason, TokenOutput};
+use crate::request::{FinishReason, GenerateRequest, TokenOutput};
 
 use super::dp_coordinator::{DpLockstepScheduler, WaitingDpItem};
 use super::dp_policy::vision_salted_prefix_tokens;
@@ -270,25 +270,26 @@ impl DpLockstepScheduler {
     /// Returns `(cached_tokens, parent_prefix_hash)`.
     pub(super) fn attach_admitted_prefix(
         &mut self,
-        seq_id: u64,
+        req: &GenerateRequest,
         prompt_tokens: &[i32],
         target_dp: usize,
         req_slot: i32,
         decision: DpRoutingDecision,
         transfers: &mut Vec<CompiledKvTransfer>,
     ) -> (usize, Option<u64>) {
+        let (seq_id, scope) = (req.id, req.prefix_scope());
         if !self.cfg.enable_prefix_cache {
             let _ =
                 self.partitions[target_dp]
                     .kv_pool
-                    .register_sequence(seq_id, prompt_tokens, false);
+                    .register_sequence_for_lora(seq_id, prompt_tokens, false, scope);
             return (0, None);
         }
         let prompt_len = prompt_tokens.len();
         let bs = self.cfg.block_size.max(1);
         let max_match = prompt_len.saturating_sub(1) / bs;
         let full_key = if max_match > 0 {
-            PrefixKey::from_tokens(&prompt_tokens[..max_match * bs], bs)
+            PrefixKey::from_tokens_for_lora(&prompt_tokens[..max_match * bs], bs, scope)
         } else {
             PrefixKey::default()
         };
@@ -302,7 +303,7 @@ impl DpLockstepScheduler {
                     && self.partitions[target_dp].kv_pool.free_blocks() > tier_blocks
                 {
                     return self.promote_l2_l3_for_seq(
-                        seq_id,
+                        req,
                         prompt_tokens,
                         &full_key.block_hashes,
                         target_dp,
@@ -315,7 +316,7 @@ impl DpLockstepScheduler {
                 }
                 if let Ok(m) = self.partitions[target_dp]
                     .kv_pool
-                    .register_sequence_with_limit(seq_id, prompt_tokens, l1_anchored)
+                    .register_sequence_with_limit_for_lora(seq_id, prompt_tokens, l1_anchored, scope)
                 {
                     let cached = m.cached_tokens.min(prompt_len.saturating_sub(1));
                     let matched_blocks = cached / bs;
@@ -359,7 +360,7 @@ impl DpLockstepScheduler {
                 let mig_tokens = mig_blocks * bs;
                 let reg_ok = self.partitions[target_dp]
                     .kv_pool
-                    .register_sequence(seq_id, prompt_tokens, false)
+                    .register_sequence_for_lora(seq_id, prompt_tokens, false, scope)
                     .is_ok();
                 let mut tmp_slots = Vec::new();
                 let alloc_ok = reg_ok
@@ -406,7 +407,7 @@ impl DpLockstepScheduler {
     #[allow(clippy::too_many_arguments)]
     fn promote_l2_l3_for_seq(
         &mut self,
-        seq_id: u64,
+        req: &GenerateRequest,
         prompt_tokens: &[i32],
         block_hashes: &[u64],
         target_dp: usize,
@@ -416,10 +417,11 @@ impl DpLockstepScheduler {
         from_l3: bool,
         transfers: &mut Vec<CompiledKvTransfer>,
     ) -> (usize, Option<u64>) {
+        let (seq_id, scope) = (req.id, req.prefix_scope());
         let tier_tokens = tier_blocks * self.cfg.block_size.max(1);
         let reg_ok = self.partitions[target_dp]
             .kv_pool
-            .register_sequence(seq_id, prompt_tokens, false)
+            .register_sequence_for_lora(seq_id, prompt_tokens, false, scope)
             .is_ok();
         let mut tmp_slots = Vec::new();
         let alloc_ok = reg_ok
@@ -500,18 +502,18 @@ impl DpLockstepScheduler {
             return;
         }
         let bs = self.cfg.block_size.max(1);
-        let Some((dp, req_slot, prompt_tokens)) = self.active.get(&seq_id).and_then(|s| {
+        let Some((dp, req_slot, prompt_tokens, scope)) = self.active.get(&seq_id).and_then(|s| {
             (!s.is_prefilling() && s.req.prompt_tokens.len() >= bs.saturating_mul(3)).then(|| {
                 let salted =
                     vision_salted_prefix_tokens(&s.req.prompt_tokens, &s.req.vision_images, bs);
-                (s.dp_rank, s.req_slot, salted.into_owned())
+                (s.dp_rank, s.req_slot, salted.into_owned(), s.req.prefix_scope())
             })
         }) else {
             return;
         };
         let full_blocks = prompt_tokens.len() / bs;
         let aligned_len = full_blocks * bs;
-        let key = PrefixKey::from_tokens(&prompt_tokens[..aligned_len], bs);
+        let key = PrefixKey::from_tokens_for_lora(&prompt_tokens[..aligned_len], bs, scope);
         let tip_hash = key.block_hashes.last().copied().unwrap_or(0);
         if tip_hash == 0 || self.dp_anchors[dp].contains(tip_hash) {
             return;

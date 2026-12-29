@@ -134,14 +134,14 @@ pub fn vision_salted_prefix_tokens<'a>(
 /// `>= 4` full blocks. Used to serialize cold sibling turns of the same conversation so the
 /// leader finishes prefill and anchors its prefix before followers admit (turning 0% cold
 /// sibling storms into ~99% L1 cache hits). Returns `0` for short prompts (`< 4` blocks).
-pub fn sibling_prefix_fingerprint(tokens: &[i32], block_size: usize) -> u64 {
+pub fn sibling_prefix_fingerprint(tokens: &[i32], block_size: usize, scope: u64) -> u64 {
     let bs = block_size.max(1);
     let n_blocks = tokens.len() / bs;
     if n_blocks < 4 {
         return 0;
     }
     let cap_len = n_blocks.min(16).saturating_mul(bs);
-    let key = PrefixKey::from_tokens(&tokens[..cap_len], bs);
+    let key = PrefixKey::from_tokens_for_lora(&tokens[..cap_len], bs, scope);
     key.block_hashes.last().copied().unwrap_or(0)
 }
 

@@ -238,7 +238,7 @@ impl ContinuousScheduler {
         let next = usize::from(self.mtp_prefix_next);
         for peer in &mut self.lane.jobs {
             let peer_prompt = &peer.req.prompt_tokens;
-            if peer.req.lora_hash() != tenant || peer_prompt.len() <= bs {
+            if peer.req.prefix_scope() != tenant || peer_prompt.len() <= bs {
                 continue;
             }
             let common_toks = common_multimodal_prefix_len(
@@ -428,7 +428,7 @@ impl ContinuousScheduler {
         if !self.lane_can_save_hybrid_checkpoint() {
             return false;
         }
-        let (toks, imgs, tenant) = (&req.prompt_tokens, &req.vision_images, req.lora_hash());
+        let (toks, imgs, tenant) = (&req.prompt_tokens, &req.vision_images, req.prefix_scope());
         // Prompts requiring Premix CPU L2 state promotion MUST run on Main Path where
         // `execute_state_l2_promotes_lockstep` materializes the promoted GPU slot before
         // `restore_gdn_copies` reads it.
@@ -539,7 +539,7 @@ impl ContinuousScheduler {
                 seq_id,
                 &entry.req.prompt_tokens,
                 &entry.req.vision_images,
-                entry.req.lora_hash(),
+                entry.req.prefix_scope(),
             ) {
                 Ok(p) => p,
                 Err(e) => {
@@ -1018,7 +1018,7 @@ impl ContinuousScheduler {
             0
         } else if self.kv_pool.has_hicache() {
             let m =
-                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.lora_hash());
+                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
             if m.l2_blocks > 0 {
                 return false;
             }
@@ -1026,7 +1026,7 @@ impl ContinuousScheduler {
                 .saturating_mul(bs)
         } else {
             let res =
-                self.peek_resident_hashes(&req.prompt_tokens, &req.vision_images, req.lora_hash());
+                self.peek_resident_hashes(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
             self.peek_matched_prefix_blocks(&res).saturating_mul(bs)
         };
         let remaining = prompt_len.saturating_sub(cached_toks);
