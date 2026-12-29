@@ -142,11 +142,11 @@ pub async fn serve_pd_router(config: RouterConfig) -> Result<()> {
         decode_workers = ?config.decode_workers,
         hash_kind = state.decode.hash_kind(),
         version = env!("CARGO_PKG_VERSION"),
-        "1CatRT Tarnik PD-Disaggregated API Router listening"
+        "1CatRT PD-Disaggregated API Router listening"
     );
     println!(
         concat!(
-            "[1CatRT Tarnik ",
+            "[1CatRT ",
             env!("CARGO_PKG_VERSION"),
             " PD-ROUTER] listening on http://{} (prefill={}, decode={}, hash_kind={})"
         ),

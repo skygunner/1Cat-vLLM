@@ -28,7 +28,7 @@ use crate::parsers::ParserFamily;
 /// Stable service identity reported by discovery/telemetry endpoints.
 pub(crate) const SERVICE: &str = "1cat-vllm-v2";
 /// Engine identity; `/props` and `/v1/telemetry` must report the same value.
-pub(crate) const ENGINE: &str = "1CatRT Tarnik";
+pub(crate) const ENGINE: &str = "1CatRT";
 /// Crate version reported as the engine build/version.
 pub(crate) const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Bound for `POST /api/show` JSON bodies.

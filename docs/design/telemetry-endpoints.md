@@ -93,7 +93,7 @@ POST 正文上限 64 KiB，超限可返回 413。JSON 无法解析、非对象�
 
 | 字段 | 类型和语义 |
 |---|---|
-| `engine` | string，固定 `1CatRT Tarnik` |
+| `engine` | string，固定 `1CatRT` |
 | `engine_version`、`version`、`build_info` | string，均为服务 crate 版本（例如 `2.1.0+tarnik.1`），与 `/version` 一致。同一版本可有不同生产补丁，复现实验另记 Git 提交及二进制摘要 |
 | `model_alias` | string，主模型服务名 |
 | `default_generation_settings.n_ctx` | int，上下文总上限，输入与输出共享。不能将其直接用作最大输入长度 |

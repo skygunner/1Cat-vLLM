@@ -1,4 +1,4 @@
-> **1CatRT Tarnik** 是由 skygunner 独立维护的 [1CatRT](https://github.com/1CatAI/1CatRT) 非官方分支。参阅[补丁台账](PATCHES.md)和[许可条款](LICENSE)。
+> 本仓库是 [1CatRT](https://github.com/1CatAI/1CatRT) 的非官方分支，版本格式为 `1CatRT X.Y.Z+tarnik.N`。参阅[发布规则](docs/fork/README.md)、[补丁台账](PATCHES.md)和[许可条款](LICENSE)。
 
 <pre align="center">
  ▄    ▄    ▄   ▄▄       ▄  ▄▄▄  ▄▄▄▄▄
