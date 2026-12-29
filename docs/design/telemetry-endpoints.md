@@ -59,6 +59,7 @@
 | 同上 | `data[].id`、`data[].object`、`data[].owned_by` | string，模型 ID、固定 `model`、主模型 `1cat-vllm` 或适配器 `1cat-lora` |
 | 同上 | `data[].created`、`data[].max_model_len` | int，服务创建时的 Unix 秒数、引擎解析后的上下文上限 |
 | 同上 | `data[].input_modalities` | string[]，含 `text`，加载视觉塔时另含 `image` |
+| 同上 | `data[].supported_parameters` | string[]，按模型声明扩展。含 `cache_salt` 表示 Chat 支持[请求级 KV 隔离](../fork/cache-salt.md) |
 | `/api/v1/models` | `models[].key`、`models[].display_name`、`models[].type` | string，前两项为模型 ID，类型固定 `llm` |
 | 同上 | `models[].loaded_instances[].id`、`models[].loaded_instances[].config.context_length` | string 模型 ID，int 上下文上限。每项列出一个实例 |
 | 同上 | `models[].capabilities.vision` | bool，是否加载视觉塔。不报告无法验证的训练属性 |
@@ -168,7 +169,7 @@ Chat 和 Text Completions 的 OpenAI 用量字段为 `usage.prompt_tokens`、`us
 | `/v1/chat/completions`、`/v1/completions` | 响应顶层 `timings` | 含 `finish_reason` 的结束帧顶层 `timings`，只发一次，与 `include_usage` 无关 |
 | `/v1/responses` | 响应顶层 `timings` | `response.completed` 或 `response.incomplete` 事件的 `response.timings` |
 
-Chat 和 Text 流式请求建议带上 `"stream_options":{"include_usage":true}`。普通模式的 `usage` 在后续 `choices: []` 尾帧，开启连续用量后读结束帧的累计值。客户端应读到 `[DONE]`，分别合并 `usage` 和 `timings`，避免后一帧覆盖前一帧。Chat 保留 `usage.timings`，其中 `queue_s`、`prefill_s`、`decode_s`、`inference_s`、`ttft_s` 为排队、预填充、解码、推理和首 token 耗时，单位秒。
+Chat 和 Text 流式请求建议带上 `"stream_options":{"include_usage":true}`。普通模式的 `usage` 在后续 `choices: []` 尾帧，开启连续用量后读结束帧的累计值。客户端应读到 `[DONE]`，分别合并 `usage` 和 `timings`，避免后一帧覆盖前一帧。Chat 有单请求阶段测量时返回 `usage.timings`，缺测时省略。分离式 PD 使用 Prefill 节点实测值，多候选流不会用 HTTP 首包时间代替 Prefill。其中 `queue_s`、`prefill_s`、`decode_s`、`inference_s`、`ttft_s` 为排队、预填充、解码、推理和首 token 耗时，单位秒。
 
 | `timings` 字段 | 类型、单位与口径 |
 |---|---|
