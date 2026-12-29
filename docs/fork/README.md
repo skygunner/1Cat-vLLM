@@ -1,4 +1,6 @@
-# 1CatRT fork 维护手册
+# 1CatRT Tarnik 维护手册
+
+[Tarnik 首次集成记录](evidence/tarnik-1.md) · [探测接口](../design/telemetry-endpoints.md)
 
 适用于 `skygunner/1Cat-vLLM` 的双 V100 分支。先读 [贡献与构建规则](../../AGENTS.md)、[台账](../../PATCHES.md)、[部署手册](../../deploy/dual-v100-glimmer/README.md)。以下检查命令只读，`render` 只向标准输出写 Markdown。需要完整 Git 历史、Bash 5、jq、GNU coreutils。实时查询 PR 另需已登录的 gh。
 

@@ -1,23 +1,25 @@
 id	state	commits	prs	scope	recheck	regression
-tp-overlap	active	38c58f6bc4,622d2925be	2204	双段传输及按行分工（外部贡献）	核对 9b999ae726 与 #2348，检查同步、阈值和尾段重叠	test_row_copies，连续前缀、跨段与短尾 TP2
-glimmer-budget	active	0b7c296122	2236,2239	按布局预留 LM head 和 INT8 草稿副本	#2236 因 #2239 替代而关闭；上游旧测试只覆盖启动和短复用，另查 P13 容量预检	原 200704 与 266240 启动、8 槽、缓存和长输入
-keep-dequant	active	6cc89cba25,43be47afb6	-	两段共享 Gate/Up、Down 解量化	对比 9b999ae726 的 KeepDequant 实现与回退	test_gemm_moe_norm，workspace 不足、双段数值和耗时
-d128-global	active	f92cbeabe5,bc0d159a8f	2261	SM70 全局 INT8 D128、warp vote 与动态分片	单独核对 #2261 的两次提交，保留 short-batch 独立分派	test_prefill_d128、longkv、1792×65536、4096×192K/256K 和单字节边界
-swa-edit	active	be395874cc	2260	编辑后缀时额外 SWA 快照	上游 6a82e909f2 已合入，核对 checkpoint 漂移、页对齐和 P13 新增职责	tail_snapshot_tests，短改写与长命中后改写
+tp-overlap	active	38c58f6bc4,622d2925be	2204	双段传输及按行分工（外部贡献）	上游通用异步集合通信尚未接入 Glimmer，两条路径共存，保留按行交换和中止清理	test_row_copies，连续前缀、跨段与短尾 TP2
+glimmer-budget	paused	0b7c296122	2236,2239	按布局预留 LM head 和 INT8 草稿副本	采用 #2239 的实测分配与 manifest 识别，停用旧手算预留。纯 main 未能启动，仍需满长验证	原 200704 与 266240 启动、8 槽、缓存和长输入
+keep-dequant	active	6cc89cba25,43be47afb6	-	两段共享 Gate/Up、Down 解量化	通用缓存接口与 Glimmer 保留权重路径并存，后者还利用激活缓冲空间	test_gemm_moe_norm，workspace 不足、双段数值和耗时
+d128-global	active	f92cbeabe5,bc0d159a8f	2261	SM70 全局 INT8 D128、warp vote 与动态分片	目标未含 #2261，保留长度边界、零工作区回退及长 KV 校验	test_prefill_d128、longkv、1792×65536、4096×192K/256K 和单字节边界
+swa-edit	paused	be395874cc	2260	编辑后缀时额外 SWA 快照	采用 #2260。对照加 #2379 后通过编辑回归，纯 main 受编译阻塞。长命中另见 swa-long-hit	tail_snapshot_tests，短改写与长命中后改写
 deploy-profiles	local	6fd0ba5ce2,9a057f279a,342e5f00bc,132d58d4ee,9360fcd151,cb6d571d27,d4b3d45b97,f333990e00	-	双卡生产配置、认证、GPU 校验、C1/C2/C4	保留默认 C1 192K；区分试用包、旧 C1 1024 回退和 256K 可选配置	test-config.sh、GPU UUID 顺序、NVLink、IPv6、无密钥拒绝
-budget-api	active	7c4b898e74,c1c71a2ec0	2278	多段 Harmony 共用思考预算与服务默认值	核对 f992ae1a1d 覆盖的计数范围和本地默认项	多轮、推测验证、0 预算、流式与非流式
-telemetry	active	6a41af700b,cfea785595	-	发现接口、计时字段及前台速率	逐端点比较别名、单位、缓存命中和客户端兼容	models、timings、空闲状态、SSE、实际新增 token
-tiered-kv	active	00a33b55cc	2331	热区分区内读写与 scale stride	对照 3c85a7669a 的实现、边界与 ABI	test_tiered_kv，满池、溢出与错误 stride
-gpu-gates	active	5dbb47fcb4,d2e2bbd1a1	-	SM70 跳过缺卡测试、传递失败、PCI 设备对应	核对上游 CI、测试注册和硬件计数器	双卡跳过四卡用例、注入构建失败、反序 UUID
-responses	active	4053e7919d,e5eb663a61,f5be0ea12b,d9269ab54e	-	Responses 和 Chat 的推理、阶段、截断与 usage	检查 #2222、#2244 等相同语义及协议差异	Harmony、隐式推理、截断头、JSON、工具、流式终止与 usage
-router-deadline	active	a4a3e91fe6	2332	DP 和 PD 的 503 响应体共享截止时间	核对 c8683f14af 两条路由和后续回归	503 返回头后挂起、504、正常流式响应
-parallel-plan	active	d506511909	-	拒绝重复设备和不支持的拓扑	核对新设备、PP 默认值、并行预检	重复设备、非法并行组合、合法 TP2
+budget-api	shrunk	7c4b898e74,c1c71a2ec0	2278	多段 Harmony 共用思考预算与服务默认值	采用 #2278 的计数机制，保留默认预算、显式关闭优先级与 Responses 用量	多轮、推测验证、0 预算、流式与非流式
+telemetry	active	6a41af700b,cfea785595	-	发现接口、计时字段及前台速率	保留探测别名和补充计时，区分无数据与零吞吐。名称另见 tarnik	models、timings、空闲状态、SSE、实际新增 token
+tiered-kv	shrunk	00a33b55cc	2331	热区分区内读写与 scale stride	采用 #2331 的热区边界。保留每 token 完整浮点 scale 校验及 32 字节负例	test_tiered_kv，满池、溢出与错误 stride
+gpu-gates	active	5dbb47fcb4,d2e2bbd1a1	-	SM70 跳过缺卡测试、传递失败、PCI 设备对应	保留 PCI 对应及失败传递。新四卡路径缺卡时以 77 标记跳过	双卡跳过四卡用例、注入构建失败、反序 UUID
+responses	active	4053e7919d,e5eb663a61,f5be0ea12b,d9269ab54e	-	Responses 和 Chat 的推理、阶段、截断与 usage	保留阶段与预算输出，合入上游命名空间和工具优先的 JSON 验证，Realtime 不转发阶段标记	Harmony、隐式推理、截断头、JSON、工具、流式终止与 usage
+router-deadline	paused	a4a3e91fe6	2332	DP 和 PD 的 503 响应体共享截止时间	采用 #2332 的 DP 与 PD 联合挂起测试，对照加 #2379 后通过，待纯 main 复核	503 返回头后挂起、504、正常流式响应
+parallel-plan	active	d506511909	-	拒绝重复设备和不支持的拓扑	保留同一 TP 组重复设备和非法拓扑拒绝，跨阶段设备规则不变	重复设备、非法并行组合、合法 TP2
 http-port	local	d8f10a0e76	-	服务、路由及容器示例统一默认端口	核对默认值、显式覆盖以及 #2364 的端口预占	serve 和 router 的 CLI 与示例一致性
-greedy-softcap	active	2a0d5483e4,20329090b7	2359,2341	稠密 FP16 取整、保留 QPN 认证、避免 replay 重复 softcap	核对 #2359 的 PR 分支与本地适配；#2341 提供部分依赖	模型路由单测、同序逐 token 与 logprobs、graph 与 eager、QPN 独立实机
+greedy-softcap	active	2a0d5483e4,20329090b7	2359,2341	稠密 FP16 取整、保留 QPN 认证、避免 replay 重复 softcap	#2359 尚未合入，保留稠密头单次 softcap 及 QPN 认证	模型路由单测、同序逐 token 与 logprobs、graph 与 eager、QPN 独立实机
 prefix-parity	local	a118419a9a,4016850343,a7ec35d4b4	-	推测回退、前缀命中和数值对照	上游快照及缓存路径变化时更新夹具	跨页拒绝、相同 hit 的不同历史、同 ID 和 top logprobs
 tp-threshold	local	3c2995f213	-	双段预填默认从 1537 行启用	检查上游新的分段入口是否仍消费该阈值	1025、1536、1537 和 4096 行；同前缀跨历史
 capacity-preflight	active	a0a07a7c17	-	允许打包后实际容量裁定原始权重估算	检查 #2239 的预估和最终严格拒绝语义	原始与已打包启动、最终页数、真实不足时拒绝
 swa-long-hit	active	c785befcae,1edf88fed6	-	P13 保留前一页与前一 chunk 的编辑恢复点	与 #2260 分开复评保留终点、距离和槽位压力	长命中后编辑、精确重复、紧池及跨 chunk
 short-batch	active	75dc5f2de5	-	2 至 4 序列、9 至 32 行等长 INT8 请求逐序列分派	防止同步 #2261 时覆盖 P13 分支	8/9/32/33 行、ragged、SWA、C2/C4、单并发回退
-evidence	history	fa60972487,d7444bf2f8,1c82706c0b,abe87228a7,c0c2e4f712,e75ad571f0,2d73757a65,2a9e6f1c4a,380b77de1f,440da27f40,341aadaaed,41afc5049b,52298990b6,2d731b871e,91d7bab3ae,97113ae525,0804dadfff,0d0e64c42b,40629bafdb,9867a9a869,23f1fd0bc3,f0eea0d4e4,0cf9ceda97,c2c4a491b2,0ed80187a6,befafc3185,4e1e5302e4	-	文档、验证资料和试用记录	保留测量条件与时间边界，核对 ABI 与命令有效性	文档链接、无私有材料、历史结果不作当前通过证据
-integration	history	b1666aefc0	-	#2203 基线并入通信和显存分支	核实合并父链及冲突解决	上游祖先与变更覆盖
+evidence	history	fa60972487,d7444bf2f8,1c82706c0b,abe87228a7,c0c2e4f712,e75ad571f0,2d73757a65,2a9e6f1c4a,380b77de1f,440da27f40,341aadaaed,41afc5049b,52298990b6,2d731b871e,91d7bab3ae,97113ae525,0804dadfff,0d0e64c42b,40629bafdb,9867a9a869,23f1fd0bc3,f0eea0d4e4,0cf9ceda97,c2c4a491b2,0ed80187a6,befafc3185,4e1e5302e4,cac192de3e	-	文档、验证资料和试用记录	保留测量条件与时间边界，核对 ABI 与命令有效性	文档链接、无私有材料、历史结果不作当前通过证据
+integration	history	b1666aefc0,17b8b5addd	-	通信、显存与上游 main 历史整合	保留两次整合的父链，见 docs/fork/evidence/tarnik-1.md	上游祖先与变更覆盖
+pp2-init	active	fcb64fce6e	2379	补齐 PP=2 调度初始化	上游恢复编译后复核并去重	纯 main 的 E0063 与修正后工作区编译
+tarnik	local	8bc9845b27	-	1CatRT Tarnik 名称和版本元数据	升级时保留独立标识，保持模型 ID 和协议标识稳定	CLI、props、telemetry、version 一致性
