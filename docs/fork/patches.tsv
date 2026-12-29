@@ -22,4 +22,4 @@ short-batch	active	75dc5f2de5	-	2 至 4 序列、9 至 32 行等长 INT8 请求�
 evidence	history	fa60972487,d7444bf2f8,1c82706c0b,abe87228a7,c0c2e4f712,e75ad571f0,2d73757a65,2a9e6f1c4a,380b77de1f,440da27f40,341aadaaed,41afc5049b,52298990b6,2d731b871e,91d7bab3ae,97113ae525,0804dadfff,0d0e64c42b,40629bafdb,9867a9a869,23f1fd0bc3,f0eea0d4e4,0cf9ceda97,c2c4a491b2,0ed80187a6,befafc3185,4e1e5302e4,cac192de3e	-	文档、验证资料和试用记录	保留测量条件与时间边界，核对 ABI 与命令有效性	文档链接、无私有材料、历史结果不作当前通过证据
 integration	history	b1666aefc0,17b8b5addd	-	通信、显存与上游 main 历史整合	保留两次整合的父链，见 docs/fork/evidence/tarnik-1.md	上游祖先与变更覆盖
 pp2-init	active	fcb64fce6e	2379	补齐 PP=2 调度初始化	上游恢复编译后复核并去重	纯 main 的 E0063 与修正后工作区编译
-tarnik	local	8bc9845b27	-	1CatRT Tarnik 名称和版本元数据	升级时保留独立标识，保持模型 ID 和协议标识稳定	CLI、props、telemetry、version 一致性
+tarnik	local	8bc9845b27,2c700b7385	-	引擎名 1CatRT，版本后缀 +tarnik.N	同一稳定版递增 N，新稳定版重置为 1。保留模型 ID 和协议标识	CLI、props、telemetry、version 一致性

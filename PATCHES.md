@@ -29,4 +29,4 @@
 | evidence | history | 文档、验证资料和试用记录 |  | 保留测量条件与时间边界，核对 ABI 与命令有效性 | 文档链接、无私有材料、历史结果不作当前通过证据 |
 | integration | history | 通信、显存与上游 main 历史整合 |  | 保留两次整合的父链，见 docs/fork/evidence/tarnik-1.md | 上游祖先与变更覆盖 |
 | pp2-init | active | 补齐 PP=2 调度初始化 | [#2379](https://github.com/1CatAI/1CatRT/pull/2379) | 上游恢复编译后复核并去重 | 纯 main 的 E0063 与修正后工作区编译 |
-| tarnik | local | 1CatRT Tarnik 名称和版本元数据 |  | 升级时保留独立标识，保持模型 ID 和协议标识稳定 | CLI、props、telemetry、version 一致性 |
+| tarnik | local | 引擎名 1CatRT，版本后缀 +tarnik.N |  | 同一稳定版递增 N，新稳定版重置为 1。保留模型 ID 和协议标识 | CLI、props、telemetry、version 一致性 |

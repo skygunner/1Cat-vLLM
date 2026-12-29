@@ -1,6 +1,13 @@
-# 1CatRT Tarnik 维护手册
+# 1CatRT 分支维护手册
 
-[Tarnik 首次集成记录](evidence/tarnik-1.md) · [探测接口](../design/telemetry-endpoints.md)
+[早期 main 快照记录](evidence/tarnik-1.md) · [探测接口](../design/telemetry-endpoints.md)
+
+## 发布规则
+
+- 引擎名固定为 `1CatRT`。CLI 和评测展示名由引擎名与完整版本号组成，例如 `1CatRT 2.1.0+tarnik.1`。保留加号后的构建元数据。
+- 同一上游稳定版的下一次正式发布递增末尾序号，如 `2.1.0+tarnik.2`。换用新的稳定版时从 1 计数，如 `2.2.0+tarnik.1`。日常构建和测试不占用发布序号。
+- 只集成上游稳定 Release 和本轮复评后确需保留的台账补丁。排除草稿、预发布、滚动 main 和未登记的 PR。逐项核对相对稳定标签的最终差异，已经由上游覆盖的补丁应去重。
+- 早期开发快照 `52387981e0` 比 `v2.1.0` 多 122 个上游提交。它不能直接发布为基于该标签的第一版。若稳定标签尚未包含旧上游基线，从干净标签单独建立候选，按台账移植必要补丁，保留旧 dev 和生产历史。切勿只改版本号或 upstream.lock 来替换基线。
 
 适用于 `skygunner/1Cat-vLLM` 的双 V100 分支。先读 [贡献与构建规则](../../AGENTS.md)、[台账](../../PATCHES.md)、[部署手册](../../deploy/dual-v100-glimmer/README.md)。以下检查命令只读，`render` 只向标准输出写 Markdown。需要完整 Git 历史、Bash 5、jq、GNU coreutils。实时查询 PR 另需已登录的 gh。
 
@@ -30,15 +37,23 @@ ctl=tools/fork/forkctl.sh
 
 ## 固定目标和复评
 
-1. 只评估时保留现有分支、工作树、模型与服务状态。分清最新正式版、最新 main 和用户指定目标。查 `gh release view -R 1CatAI/1CatRT --json tagName,publishedAt,url`。正式版取明确标签并解引用；main 只取一次完整 HEAD。记录查询时间和 SHA。旧正式版已在 dev 时报告已包含，不回退，不擅自改选 main。
-2. 核实 `origin` 指向上游，取得对象。下面示例针对 main。若指定标签，单独取该标签，核对远端标签对象与剥离后的 commit，禁止覆盖本地同名标签。
+1. 只评估时保留现有分支、工作树、模型与服务状态。记录稳定 Release 的标签、查询时间和完整提交。没有新稳定版时，仅复评本地补丁。
+2. 核实 `origin` 指向上游，单独取稳定标签，核对远端标签对象与解引用后的提交，禁止覆盖本地同名标签。
 3. 对整版执行路径复评、贡献复核和无工作树的预演。保存原始输出到私有目录。合并预演返回 1 代表冲突，其他错误另查。不要把预演树用于部署。
 
 ```bash
-git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
-TARGET=$(git rev-parse refs/remotes/origin/main)
+set -euo pipefail
+TAG=$(gh release view -R 1CatAI/1CatRT --json tagName,isDraft,isPrerelease \
+  --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
+[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+TARGET=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
 OLD_DEV=$(git rev-parse refs/heads/dev)
 BASE=$(cat docs/fork/upstream.lock)
+git merge-base --is-ancestor "$BASE" "$TARGET" || {
+  echo '稳定标签未包含旧上游基线，请按发布规则单独评估候选。' >&2
+  exit 1
+}
 git log --oneline "$BASE..$TARGET"
 tools/fork/forkctl.sh review "$TARGET" "$OLD_DEV"
 tools/fork/contributions.sh "$TARGET"

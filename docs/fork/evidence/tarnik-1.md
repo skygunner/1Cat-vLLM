@@ -1,11 +1,11 @@
-# 1CatRT Tarnik · 首次集成 · 2026-12-29
+# 1CatRT · 历史开发快照 · 2026-12-29
 
 本次只更新开发分支。已安装版本和回退记录见 [production.json](../production.json)。不将这次离线构建视为部署或正式发布。
 
 ## 身份与兼容
 
-- 独立维护的非官方分支，保留上游 [LICENSE](../../../LICENSE) 与 [NOTICE](../../../NOTICE)。对外展示 `1CatRT Tarnik`，首个工作区版本为 `2.1.0+tarnik.1`。其中 `2.1.0` 来自目标工作区。实际代码比 v2.1.0 标签新，复现请用下表提交。SemVer 比较优先级时忽略加号后的构建元数据。
-- `onecat --version` 输出 `onecat 2.1.0+tarnik.1 (1CatRT Tarnik)`。直接服务的 `/props`、`/v1/telemetry`、`/v1/1cat/status` 上报 `engine` 和 `engine_version`。`/version` 与 `/api/version` 沿用单字段版本响应。可执行文件、模型 ID、服务标识及原有路由不变。
+- 历史快照的工作区版本 `2.1.0+tarnik.1` 沿用了当时的上游 Cargo 版本。该快照包含 `v2.1.0` 之后的 122 个上游提交，未正式发布。下列性能结果和构建哈希只对应当时的源码。现行命名和稳定版选取规则见[维护手册](../README.md#发布规则)。
+- 当时的服务接口 `/props`、`/v1/telemetry`、`/v1/1cat/status` 上报 `engine` 和 `engine_version`。`/version` 与 `/api/version` 沿用单字段版本响应。可执行文件、模型 ID、服务标识及原有路由不变。
 - 评测建议保存原始引擎名和完整版本字符串。本机探测可能根据进程名把引擎归类到 1CatRT，比较时应保留 `+tarnik.` 后缀。未修改 Trident、历史条目或榜单。未启动 HTTP 服务，未验证页面显示。
 
 ## 来源
