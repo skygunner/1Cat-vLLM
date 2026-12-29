@@ -435,6 +435,7 @@ async fn main() -> Result<()> {
             no_cudagraph,
             no_repack_qpn2,
             no_strict,
+            hardened,
             api_key,
             otel_endpoint,
             default_max_tokens,
@@ -454,7 +455,14 @@ async fn main() -> Result<()> {
             // Stage 0 serves HTTP. It takes the port before any weight is read, so that a port
             // in use ends the start at once and not after the load.
             let reserved_port = (pp_stage == 0)
-                .then(|| onecat_serve::ReservedPort::bind(&host, port))
+                .then(|| {
+                    onecat_serve::ReservedPort::bind_with_auth(
+                        &host,
+                        port,
+                        api_key.as_deref(),
+                        hardened,
+                    )
+                })
                 .transpose()?;
             let sched_policy = scheduler.into_policy_config_with_hicache(hicache_gb)?;
             let hicache_gb = hicache_gb.unwrap_or(0.0);
@@ -590,6 +598,7 @@ async fn main() -> Result<()> {
                 );
             }
             let ops_cfg = onecat_serve::ServeOpsConfig {
+                hardened,
                 api_key: api_key.filter(|s| !s.trim().is_empty()),
                 max_body_bytes: max_body_mb.max(1).saturating_mul(1024 * 1024),
                 max_queue_depth: max_queue_depth.max(1),
@@ -617,6 +626,7 @@ async fn main() -> Result<()> {
             decode,
             host,
             port,
+            hardened,
             api_key,
             tokenizer,
             health_interval_secs,
@@ -625,6 +635,7 @@ async fn main() -> Result<()> {
             request_timeout_s,
         } => {
             let router_cfg = onecat_serve::RouterConfig {
+                hardened,
                 workers,
                 prefill_workers: prefill,
                 decode_workers: decode,

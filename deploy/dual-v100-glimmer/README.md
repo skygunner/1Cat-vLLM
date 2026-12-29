@@ -224,8 +224,30 @@ Use the server's LAN address remotely and `127.0.0.1` locally. Clients
 send `Authorization: Bearer <key>` or `x-api-key: <key>` for
 `/v1/models`, `/v1/chat/completions` and `/v1/completions`. The model
 alias defaults to `muse-glimmer-1.5-30b`. The service uses plain HTTP.
-Restrict access to trusted hosts. Health, readiness and metrics endpoints
-remain public.
+Restrict access to trusted hosts. For public access use TLS, a reverse proxy,
+firewall rules, rate limits and an explicit CORS origin. CORS does not
+authenticate clients. Loopback without a key retains unrestricted local
+access and the default wildcard CORS policy. Untrusted websites may read
+local responses where browser network policy permits. Set a key and use
+`--cors-allow-origin` to limit browser access.
+
+With a key, only anonymous GET/HEAD on `/health`, `/v1/health`, `/api/health`
+and `/ready` return minimal status. Invalid credentials return HTTP 401.
+Use the key for full probes, metrics and cache digests. To protect every
+probe set `ONECAT_HARDENED=true` in the private configuration or use
+`onecat serve --hardened` with `ONECAT_API_KEY` in the environment. The
+same flag applies to `onecat router`. Hardened defaults to off, requires a
+key even on loopback and returns empty 401 responses. The engine still
+answers valid CORS preflights. This does not hide an open port or replace
+transport encryption. For example, bind to 127.0.0.1 behind an HTTPS
+reverse proxy, VPN or protected tunnel to keep the original listener
+private. Keep keys out of command lines and logs.
+
+Authenticated `/v1/telemetry` adds the source commit (`engine_build`) and
+SHA-256 of the running executable (`engine_binary_sha256`) and mapped GPU
+library (`engine_backend_sha256`) when known. These self-reported values
+support comparison with an independent manifest. They cannot attest remote
+hardware or prove that an untrusted server runs a particular binary.
 
 To enable LAN access, edit the two existing entries in `config.env` after
 installing. Replace the placeholder with a unique key before starting.

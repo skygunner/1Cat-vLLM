@@ -576,7 +576,10 @@ pub(crate) enum Commands {
         no_repack_qpn2: bool,
         #[arg(long)]
         no_strict: bool,
-        /// Optional Bearer / x-api-key authentication secret (skips /health, /ready, /metrics).
+        /// Require authentication even for health checks. Return empty 401 errors.
+        #[arg(long, env = "ONECAT_HARDENED", default_value_t = false)]
+        hardened: bool,
+        /// Bearer / x-api-key secret. Required outside loopback or with --hardened.
         #[arg(long, env = "ONECAT_API_KEY", hide_env_values = true)]
         api_key: Option<String>,
         /// Optional OTLP/HTTP JSON trace endpoint (falls back to OTEL_EXPORTER_OTLP_ENDPOINT at startup).
@@ -636,8 +639,11 @@ pub(crate) enum Commands {
         host: String,
         #[arg(long, default_value_t = onecat_engine::DEFAULT_HTTP_PORT)]
         port: u16,
-        /// Optional Bearer / x-api-key authentication secret.
-        #[arg(long)]
+        /// Require authentication even for health checks. Return empty 401 errors.
+        #[arg(long, env = "ONECAT_HARDENED", default_value_t = false)]
+        hardened: bool,
+        /// Bearer / x-api-key secret. Required outside loopback or with --hardened.
+        #[arg(long, env = "ONECAT_API_KEY", hide_env_values = true)]
         api_key: Option<String>,
         /// Optional tokenizer.json or model directory for exact token_chain_v1 radix-digest alignment.
         #[arg(long)]

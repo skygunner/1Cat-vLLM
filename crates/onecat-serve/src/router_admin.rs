@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::ReservedPort;
 use anyhow::Result;
 use axum::Json;
 use axum::extract::State;
@@ -14,7 +15,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::net::TcpListener;
 use tracing::{info, warn};
 
 use crate::json_extract::ApiJson;
@@ -375,18 +375,19 @@ impl PrefixAwareRouter {
     }
 
     pub(crate) async fn probe_once(&self) {
-        let snapshot = self.workers();
-        for w in snapshot {
+        let probe = |url: &str| {
+            let request = self.client.get(url).timeout(Duration::from_secs(3));
+            match self.config().api_key.as_deref() {
+                Some(key) => request.bearer_auth(key),
+                None => request,
+            }
+        };
+        for w in self.workers() {
             if w.is_draining() {
                 continue;
             }
             let ready_url = format!("{}/ready", w.url);
-            let res = self
-                .client
-                .get(&ready_url)
-                .timeout(Duration::from_secs(3))
-                .send()
-                .await;
+            let res = probe(&ready_url).send().await;
             match res {
                 Ok(resp) if resp.status().is_success() => {
                     self.record_probe_for_worker(&w, true, false);
@@ -396,10 +397,7 @@ impl PrefixAwareRouter {
                 }
                 Ok(resp) if resp.status() == StatusCode::NOT_FOUND => {
                     let health_url = format!("{}/health", w.url);
-                    let ok = self
-                        .client
-                        .get(&health_url)
-                        .timeout(Duration::from_secs(3))
+                    let ok = probe(&health_url)
                         .send()
                         .await
                         .map(|r| r.status().is_success())
@@ -417,6 +415,12 @@ pub async fn serve_router(config: RouterConfig) -> Result<()> {
     if !config.prefill_workers.is_empty() || !config.decode_workers.is_empty() {
         return crate::router_pd::serve_pd_router(config).await;
     }
+    let port = ReservedPort::bind_with_auth(
+        &config.host,
+        config.port,
+        config.api_key.as_deref(),
+        config.hardened,
+    )?;
     let state = PrefixAwareRouter::new(config.clone())?;
     let probe_state = Arc::clone(&state);
     let interval = Duration::from_secs(config.health_interval_secs.max(1));
@@ -430,7 +434,7 @@ pub async fn serve_router(config: RouterConfig) -> Result<()> {
     let digest_handle = spawn_radix_digest_heartbeat(Arc::clone(&state));
 
     let app = build_dp_router(Arc::clone(&state));
-    let listener = TcpListener::bind((config.host.as_str(), config.port)).await?;
+    let listener = port.listen()?;
     let addr = listener.local_addr()?;
     info!(
         %addr,

@@ -640,7 +640,7 @@ struct ShowQuery {
 
 async fn telemetry_handler(State(state): State<ServeState>) -> Json<Value> {
     let view = ModelView::from_state(&state);
-    Json(build_telemetry(
+    let mut body = build_telemetry(
         &state.engine.stats(),
         &view,
         &state.metrics,
@@ -648,7 +648,21 @@ async fn telemetry_handler(State(state): State<ServeState>) -> Json<Value> {
         state.engine.is_sleeping(),
         state.created_unix,
         crate::unix_now(),
-    ))
+    );
+    let files = state.engine.fingerprints();
+    for (name, value) in [
+        (
+            "engine_build",
+            option_env!("ONECAT_SOURCE_COMMIT").filter(|v| !v.is_empty()),
+        ),
+        ("engine_binary_sha256", files.binary.as_deref()),
+        ("engine_backend_sha256", files.backend.as_deref()),
+    ] {
+        if let Some(value) = value {
+            body[name] = json!(value);
+        }
+    }
+    Json(body)
 }
 
 async fn usage_handler(State(state): State<ServeState>) -> Json<Value> {

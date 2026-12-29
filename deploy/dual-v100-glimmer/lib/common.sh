@@ -14,6 +14,7 @@ fi
 : "${CUDA_HOME:=/opt/cuda-12.8}"
 : "${SERVE_HOST:=127.0.0.1}"
 : "${ONECAT_API_KEY:=}"
+: "${ONECAT_HARDENED:=false}"
 : "${DEFAULT_MAX_TOKENS:=32768}"
 : "${DEFAULT_ENABLE_THINKING:=true}"
 : "${DEFAULT_REASONING_EFFORT:=high}"
@@ -65,13 +66,18 @@ check_serve_config() {
   [[ $DEFAULT_THINKING_BUDGET =~ ^(0|[1-9][0-9]*)$ ]] || die "invalid DEFAULT_THINKING_BUDGET"
   [[ $DEFAULT_ENABLE_THINKING =~ ^(true|false)$ ]] || die "invalid DEFAULT_ENABLE_THINKING"
   [[ $DEFAULT_REASONING_EFFORT =~ ^(low|medium|high|xhigh)$ ]] || die "invalid DEFAULT_REASONING_EFFORT"
+  [[ $ONECAT_HARDENED =~ ^(true|false)$ ]] || die 'ONECAT_HARDENED must be true or false'
   if [[ -z $ONECAT_API_KEY ]]; then
+    [[ $ONECAT_HARDENED == false ]] || die 'set ONECAT_API_KEY before enabling Hardened'
     [[ $SERVE_HOST == 127.0.0.1 || $SERVE_HOST == localhost || $SERVE_HOST == ::1 ]] ||
       die 'set ONECAT_API_KEY in config.env before listening on the network'
     return
   fi
   [[ $ONECAT_API_KEY != *[[:space:]]* ]] || die 'ONECAT_API_KEY must not contain whitespace'
-  [[ $("$ONECAT_BIN" serve --help) == *ONECAT_API_KEY* ]] ||
+  local help
+  help=$("$ONECAT_BIN" serve --help) || die 'cannot check server options'
+  [[ $ONECAT_HARDENED == false || $help == *ONECAT_HARDENED* ]] || die 'rebuild onecat with Hardened support'
+  [[ $help == *ONECAT_API_KEY* ]] ||
     die 'rebuild onecat with ONECAT_API_KEY support before starting'
 }
 
@@ -124,7 +130,7 @@ check_port_free() {
 wait_health() {
   local i
   for i in $(seq 1 180); do
-    if curl --noproxy '*' -fsS --max-time 2 "${CLIENT_URL}/ready" >/dev/null 2>&1; then
+    if api_curl -fsS --max-time 2 "${CLIENT_URL}/ready" >/dev/null 2>&1; then
       return 0
     fi
     sleep 2

@@ -2,6 +2,7 @@
 // Copyright (c) 2025-2026 1CatAI and contributors
 // 1Cat-vLLM 2.0.0 — Production Axum HTTP/SSE server (OpenAI, Responses, Anthropic, Tokenize, Prometheus, Router).
 
+mod access;
 pub mod anthropic;
 mod anthropic_stream;
 mod anthropic_types;
@@ -147,6 +148,7 @@ impl ServeState {
         served_name: String,
         ops_cfg: ServeOpsConfig,
     ) -> anyhow::Result<Self> {
+        engine.fingerprints();
         let model_cfg = engine.model_config();
         let family_str = model_cfg.family.as_str();
         let arch_hint =
@@ -432,6 +434,11 @@ pub async fn serve_http_with_ops(
     port: ReservedPort,
     ops_cfg: ServeOpsConfig,
 ) -> Result<()> {
+    port_reservation::validate_listener(
+        &[port.local_addr()?],
+        ops_cfg.api_key.as_deref(),
+        ops_cfg.hardened,
+    )?;
     pd_api::attach_pd_client_if_configured(&engine, &ops_cfg)?;
     let state = ServeState::with_ops(engine, served_name.clone(), ops_cfg)?;
     let ops = Arc::clone(&state.ops);
@@ -481,7 +488,10 @@ pub(crate) fn unix_now() -> u64 {
         .as_secs()
 }
 
-pub(crate) async fn health_handler(State(state): State<ServeState>) -> Response {
+pub(crate) async fn health_handler(
+    State(state): State<ServeState>,
+    anonymous: Option<axum::Extension<ops_middleware::AnonymousProbe>>,
+) -> Response {
     if !state.engine.is_alive() {
         state.ops.set_engine_unavailable(true);
     }
@@ -494,6 +504,9 @@ pub(crate) async fn health_handler(State(state): State<ServeState>) -> Response 
     } else {
         health_status(&state.ops)
     };
+    if anonymous.is_some() {
+        return code.into_response();
+    }
     let st = state.engine.stats();
     let plan = state.engine.plan();
     let plan_summary = format!(

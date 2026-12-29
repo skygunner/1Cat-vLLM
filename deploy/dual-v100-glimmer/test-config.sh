@@ -84,4 +84,9 @@ for profile in "$SCRIPT_DIR"/profiles/*.env; do
 done
 SERVE_HOST=0.0.0.0
 ONECAT_API_KEY=''
+ONECAT_HARDENED=false
 if (check_serve_config) 2>/dev/null; then die 'accepted an unauthenticated wildcard bind'; fi
+SERVE_HOST=127.0.0.1
+check_serve_config
+ONECAT_HARDENED=true
+if (check_serve_config) 2>/dev/null; then die 'accepted Hardened without a key'; fi

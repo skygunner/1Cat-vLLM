@@ -52,7 +52,7 @@ fi
   > "${LOG_DIR}/plan-${PROFILE_NAME}.log" 2>&1 \
   || { cat "${LOG_DIR}/plan-${PROFILE_NAME}.log" >&2; die "planner preflight failed ${PROFILE_NAME}"; }
 
-export ONECAT_API_KEY
+export ONECAT_API_KEY ONECAT_HARDENED
 if [[ "${MODE}" == "--background" ]]; then
   local_log="${LOG_DIR}/serve-${PROFILE_NAME}.log"
   nohup "${ONECAT_BIN}" "${ARGS[@]}" > "${local_log}" 2>&1 &
