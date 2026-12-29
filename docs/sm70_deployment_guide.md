@@ -31,6 +31,8 @@ sudo nvidia-smi -lgc 1380,1530
 
 ## 二、快速部署（单机 TP1 / TP2 / TP4）
 
+本文示例中的 `onecat serve` 和 `onecat router` 默认监听 `0.0.0.0`。运行前通过私有环境设置 `ONECAT_API_KEY`，客户端与内部探测也需携带密钥。仅本机免密钥使用时，显式指定 `--host 127.0.0.1`，保持 Hardened 关闭。
+
 `onecat serve` 默认自动探测 `--tp`、按显存规划上下文，并启用 Prefix Cache、Tool Calling、多图 Vision 和受支持的自适应投机解码。首次传入 Hugging Face Safetensors 或 GGUF 权重时，引擎会用 Rust 自动流式打包为 `.1cw` 并缓存至 `~/.cache/1cat/packs`（或 `--cache-dir`）。
 
 ### 1. 预检执行计划（不加载权重）
@@ -217,7 +219,8 @@ docker run --gpus all --ipc=host \
 
 ### 生产安全参数
 
-- `--api-key <SECRET>`：启用 `Authorization: Bearer` / `x-api-key` 鉴权（`/health`、`/v1/health`、`/api/health`、`/ready`、`/metrics`、`/v1/radix_digest` 免鉴权）
+- 通过 `ONECAT_API_KEY` 配置 Bearer 或 `x-api-key` 鉴权，避免在命令行暴露密钥。仅标准模式下的存活和就绪探测允许最小匿名响应。读取 `/metrics`、`/v1/radix_digest` 或完整运行信息需带密钥。
+- `--hardened` 或 `ONECAT_HARDENED=true` 强制配置密钥，匿名探测也返回空 HTTP 401。详见[访问控制与构建指纹](design/telemetry-endpoints.md)。
 - `--cors-allow-origin none`（或显式域名）：关闭默认 `*` CORS
 - `--max-body-mb 32` / `--max-queue-depth 256` / `--request-timeout-s 3000`：保护服务免受请求队列与内存耗尽
 - 多模态媒体默认禁止本地 `file://` 读取与私网 SSRF（仅在受控目录下按需配置 `--allowed-local-media-path`）

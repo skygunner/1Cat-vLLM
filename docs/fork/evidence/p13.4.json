@@ -1,0 +1,12 @@
+{
+  "engine": "1CatRT",
+  "engine_version": "2.1.0+tarnik.1",
+  "model": "muse-glimmer-1.5-30b",
+  "engine_build": "a5a87869d4334bf69de0891bbfeecfa6413d9a47",
+  "engine_binary_sha256": "3a3c160f905e072d9b24611dd277c18a35038db34fd5d1c8cc590dad52e8884f",
+  "engine_backend_sha256": "70e90e8b2f42009673563e154e768cd2dd24fbbede576e144098c594f610cb3a",
+  "build_tag": "dual-v100-glimmer-p13.4",
+  "backend": "lib1cat_sm70.so",
+  "profile": "phase2-prefill-192k",
+  "validation": "offline"
+}

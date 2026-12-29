@@ -18,12 +18,14 @@ existing SM70 library. The production profiles now set `ONECAT_PARTS_MIN=1537`.
 The [P13 experiments](REPORT-PHASE13.md) measure small projections, edited
 prompts and concurrent long histories on the same pair of cards. The
 [P13 verification guide](REPORT-PHASE13-ACCEPTANCE.md) covers the isolated
-build and replay commands. P12 remains the production version.
+build and replay commands. The [P13.4 installation record](../../docs/fork/evidence/p13.4.md)
+identifies the tested CLI and SM70 library. It records an offline installation.
+Check the live process separately before relying on any endpoint.
 
 ## Hardware scope and source history
 
 This branch builds on the P1–P8 integration against upstream `1d2d3ab242`.
-The Rust and CUDA trees at `f92cbeabe5` match the local production build
+The Rust and CUDA trees at `f92cbeabe5` match the historical production build
 `19d70000fd`. Commit `be395874cc` adds the P10 SWA checkpoint fix, and
 `9a057f279a` adds shared authentication and the 150 W minimum. P11
 experiments remain excluded. Historical reports use local commit IDs and
@@ -46,8 +48,7 @@ follow-up comparisons. Its experimental kernels are excluded.
 ## Branches and releases
 
 Keep `main` aligned with upstream by fast-forwarding only. Develop fixes
-on `dev` and merge upstream changes there. Use `feature/*` for larger
-experiments. Local `dev` tracks the fork's `dev`. Keep host paths and
+on `dev` and merge upstream changes there. Local `dev` tracks the fork's `dev`. Keep host paths and
 credentials in the ignored `config.env` so both use the same commits.
 
 Promote a tested revision to `prod` and tag that revision for release.
@@ -55,7 +56,14 @@ The old `dual-v100-glimmer` branch remains a historical reference.
 See the [endpoint reference](../../docs/design/telemetry-endpoints.md)
 for discovery, telemetry and read-only checks.
 
-## P13.1 runtime and production profiles
+## P13.4 runtime and production profiles
+
+P13.4 retains [request-scoped cache isolation](../../docs/fork/cache-salt.md)
+and adds listener checks, optional Hardened mode and [build fingerprints](../../docs/fork/evidence/p13.4.json).
+The default remains standard mode. Use authenticated monitoring for metrics,
+cache digests and complete probe responses. To restore P13.3, stop the server,
+verify the backup checksums and restore the previous CLI and library together.
+A profile switch leaves both files in place.
 
 P13.1 includes the [P13 changes](REPORT-PHASE13-ACCEPTANCE.md) and the
 [revised D128 planner](https://github.com/1CatAI/1CatRT/pull/2261).

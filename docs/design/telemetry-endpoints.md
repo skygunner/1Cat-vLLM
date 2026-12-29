@@ -10,9 +10,10 @@
 
 | 方法与主路径 | 等价路径 | 结果 | 访问 |
 |---|---|---|---|
-| GET `/health` | `/v1/health`、`/api/health` | 引擎存活与队列 | 公开 |
-| GET `/ready` | 无 | 是否接收新请求 | 公开 |
-| GET `/metrics` | 无 | Prometheus 文本 | 公开 |
+| GET `/health` | `/v1/health`、`/api/health` | 引擎存活与队列 | 标准模式允许最小匿名探测 |
+| GET `/ready` | 无 | 是否接收新请求 | 标准模式允许最小匿名探测 |
+| GET `/metrics` | 无 | Prometheus 文本 | 受保护 |
+| GET `/v1/radix_digest` | 无 | 前缀缓存摘要 | 受保护 |
 | GET `/v1/models` | `/models`、`/api/v0/models` | OpenAI 风格模型卡 | 受保护 |
 | GET `/api/v1/models` | 无 | LM Studio 风格实例列表 | 受保护 |
 | GET `/api/tags` | 无 | 模型及服务创建时间 | 受保护 |
@@ -25,15 +26,18 @@
 
 注意 `/metrics.json` 返回遥测快照，`/metrics` 返回文本。`/api/usage/token` 也返回遥测快照，获取 `total_tokens` 请用 `/v1/usage`。原生 `/v1/1cat/status` 和 `/v1/sm70/acceleration` 保留独立结构，详见[部署指南](../sm70_deployment_guide.md)。
 
-- 配置 API Key 后，受保护路径要求 `Authorization: Bearer <key>` 或 `x-api-key: <key>`。缺失或错误返回 401、`WWW-Authenticate: Bearer` 和 OpenAI 风格的 `error` 对象。未配置密钥时这些路径也可直接读取。公开端点会暴露模型名、运行状态和部分硬件信息，部署时按需限制网络访问。
-- 表中探测均不占推理准入槽位。受保护路径仍受排空检查约束，关停期间可能收到 503、`server_draining` 和 `Retry-After: 5`。睡眠期间可查配置，路由选择应依据 `/ready`。
-- 配置 CORS 时，预检 OPTIONS 无需密钥，返回 204，允许 GET、POST、OPTIONS，预检缓存 600 秒。实际请求仍按上表鉴权。客户端可记录响应头 `X-Request-Id` 排错，避免记录密钥。
+- 标准模式仅在回环监听时允许不设密钥。设置 `ONECAT_API_KEY` 后，使用 `Authorization: Bearer <key>` 或 `x-api-key: <key>`。仅四条存活与就绪路径的 GET、HEAD 可匿名探测。主动提供错误或冲突凭据时，这些路径也返回 401。
+- `--hardened` 或 `ONECAT_HARDENED=true` 要求所有监听地址都配置密钥，并取消匿名探测。鉴权失败均携带 `WWW-Authenticate: Bearer`，标准模式返回简短 JSON，Hardened 返回空正文。浏览器应先检查 HTTP 状态，再决定是否解析 JSON。
+- 表中探测均不占推理准入槽位。存活、就绪、指标和缓存摘要绕过推理准入及排空拦截。其余受保护路径仍受排空检查约束，关停期间可能收到 503、`server_draining` 和 `Retry-After: 5`。睡眠期间可查配置，路由选择应依据 `/ready`。
+- 配置 CORS 时，符合来源、方法和请求头策略的 OPTIONS 预检无需密钥，返回 204，允许 GET、POST、OPTIONS，预检缓存 600 秒。实际请求仍按上表鉴权。客户端可记录响应头 `X-Request-Id` 排错，避免记录密钥。
 
 ## 字段约定
 
 表中 `string`、`bool`、`int`、`number` 分别表示 JSON 字符串、布尔值、非负整数和数值，`[]` 表示数组。除标明可选的字段外，各表列出常规成功响应的字段。点号表示对象层级，只有 `model_info` 中的键含字面量点号。token 数按引擎分词器计，比例为 0 至 1，时间以秒为单位，速率以 token/s 为单位。消费端应忽略未知字段，区分字段缺失、零值与 `false`。
 
 ## 存活与就绪
+
+标准模式带密钥实例的匿名 GET 仅返回 `{"status":"ok"}` 或 `{"status":"unavailable"}`，就绪仅返回 `{"ready":true}` 或 `{"ready":false}`，对应 200 或 503。休眠时可存活但未就绪。HEAD 不返回正文。下表描述完整响应。
 
 | 路径 | 字段 | 类型和语义 |
 |---|---|---|
@@ -115,6 +119,8 @@ POST 正文上限 64 KiB，超限可返回 413。JSON 无法解析、非对象�
 | `awq_w4a16`、`gptq_w4a16` | 分别为 `awq`、`gptq` |
 
 ## 实时快照 /v1/telemetry
+
+P13.4 在顶层增加三个可选字符串。`engine_build` 是构建时的 40 位小写 Git 提交 SHA，`engine_binary_sha256` 和 `engine_backend_sha256` 分别是运行程序与实际加载的计算后端文件的 64 位小写十六进制摘要。无法核实的字段直接省略。文件摘要在引擎加载后按进程缓存，可与[独立登记清单](../fork/evidence/p13.4.json)核对。自报值无法证明远端硬件和服务可信。
 
 JSON 为单层字段加一个 `tokens_scope` 对象。模型配置、引擎统计和 HTTP 计数分别读取。并发下各计数可能在采样间发生变化。服务重启或统计对象重建会使累计计数归零。跨采样计算增量前先比较实例和计数，发现重启或回退就重新建立基线。
 
@@ -222,11 +228,11 @@ base="http://${CLIENT_HOST}:${SERVE_PORT}"
 api_curl -fsS "$base/ready" | jq -e '.ready == true'
 api_curl -fsS "$base/v1/models" | jq '.data[].id'
 api_curl -fsS "$base/props" | jq '{engine,engine_version,model_alias,quant,kv,prefill,spec}'
-api_curl -fsS "$base/v1/telemetry" | jq '{engine,service,tp,parallel,last_prefill_tps,last_decode_tps}'
+api_curl -fsS "$base/v1/telemetry" | jq '{engine,engine_version,model,engine_build,engine_binary_sha256,engine_backend_sha256,tp,parallel,last_prefill_tps,last_decode_tps}'
 api_curl -fsS "$base/v1/usage" | jq '{total_tokens,scope}'
 api_curl -fsS "$base/api/show" | jq '.capabilities'
 api_curl -fsS -H 'Content-Type: application/json' -d "$(jq -nc --arg model "$SERVED_NAME" '{model:$model}')" "$base/api/show" | jq '.details'
-curl -fsS "$base/metrics" | grep '^llamacpp:'
+api_curl -fsS "$base/metrics" | grep '^llamacpp:'
 ```
 
 检查已配置密钥的服务时，可额外确认无凭据访问 `/props` 返回 401。不要通过切换生产服务的睡眠、排空或故障状态来测试上述异常分支。离线回归命令为 `cargo test --manifest-path crates/Cargo.toml --locked -p onecat-serve --lib telemetry`，构建环境见[部署指南](../sm70_deployment_guide.md)。
