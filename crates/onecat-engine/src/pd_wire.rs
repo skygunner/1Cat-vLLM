@@ -454,6 +454,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cache_salt_round_trip_preserves_scope_without_plaintext() {
+        use crate::request::CacheSalt;
+        let sp = SamplingParams {
+            cache_salt: Some(CacheSalt::parse("test-private-namespace").unwrap()),
+            ..Default::default()
+        };
+        let encoded = serde_json::to_string(&PdSamplingWire::from_params(&sp)).unwrap();
+        assert!(!encoded.contains("test-private-namespace"));
+        let back: PdSamplingWire = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            CacheSalt::namespace(back.to_prefill_params().cache_salt, 0),
+            CacheSalt::namespace(sp.cache_salt, 0)
+        );
+        let plain = PdSamplingWire::from_params(&SamplingParams::default());
+        let legacy = serde_json::to_string(&plain).unwrap();
+        assert!(!legacy.contains("cache_salt"));
+        assert!(
+            serde_json::from_str::<PdSamplingWire>(&legacy)
+                .unwrap()
+                .cache_salt
+                .is_none()
+        );
+    }
+
+    #[test]
     fn sampling_and_vision_wire_roundtrip_and_uid_validation() {
         let sp = SamplingParams {
             temperature: 0.7,

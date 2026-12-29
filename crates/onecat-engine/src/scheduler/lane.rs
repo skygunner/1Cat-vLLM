@@ -1017,16 +1017,22 @@ impl ContinuousScheduler {
         let cached_toks = if !self.allow_prefix_reuse {
             0
         } else if self.kv_pool.has_hicache() {
-            let m =
-                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
+            let m = self.peek_resident_with_l2(
+                &req.prompt_tokens,
+                &req.vision_images,
+                req.prefix_scope(),
+            );
             if m.l2_blocks > 0 {
                 return false;
             }
             self.peek_matched_prefix_blocks(&m.hashes[..m.l1_blocks])
                 .saturating_mul(bs)
         } else {
-            let res =
-                self.peek_resident_hashes(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
+            let res = self.peek_resident_hashes(
+                &req.prompt_tokens,
+                &req.vision_images,
+                req.prefix_scope(),
+            );
             self.peek_matched_prefix_blocks(&res).saturating_mul(bs)
         };
         let remaining = prompt_len.saturating_sub(cached_toks);

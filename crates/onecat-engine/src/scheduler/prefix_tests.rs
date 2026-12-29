@@ -10,8 +10,11 @@ use tokio::sync::mpsc;
 
 use super::super::{ContinuousScheduler, ScheduledWork};
 use crate::request::{
-    CancellationToken, FinishReason, GenerateRequest, SamplingParams, TokenMaskProvider,
+    CacheSalt, CancellationToken, FinishReason, GenerateRequest, SamplingParams, TokenMaskProvider,
 };
+
+#[path = "cache_salt_tests.rs"]
+mod cache_salt_tests;
 
 fn dummy_tokenizer() -> Tokenizer {
     let entries: Vec<String> = (0..64u32).map(|i| format!("\"t{i}\":{i}")).collect();
@@ -613,6 +616,13 @@ fn hicache_l1_to_l2_offload_l2_hit_admission_prefetch_and_radix_digest() {
 
 #[test]
 fn hicache_hybrid_gdn_l2_evict_and_prefetch_restores_gdn_slot() {
+    check_hybrid_l2(None, None);
+    let a = Some(CacheSalt::parse("a").unwrap());
+    check_hybrid_l2(a, a);
+    check_hybrid_l2(a, Some(CacheSalt::parse("b").unwrap()));
+}
+
+fn check_hybrid_l2(first: Option<CacheSalt>, second: Option<CacheSalt>) {
     let tok = dummy_tokenizer();
     let bpb = 4096usize;
     let kv = PagedKvPool::new(6, 4, true);
@@ -622,7 +632,8 @@ fn hicache_hybrid_gdn_l2_evict_and_prefetch_restores_gdn_slot() {
 
     // 1. Seed Prompt A (10 tokens -> GDN checkpoint saved at pos 8).
     let prompt_a: Vec<i32> = (1..=10).collect();
-    let (r1, _rx1) = make_req(1, prompt_a, 1, None);
+    let (mut r1, _rx1) = make_req(1, prompt_a, 1, None);
+    r1.sampling.cache_salt = first;
     sched.enqueue(r1);
     while let Some(ScheduledWork::Standard(s)) = sched.schedule_next() {
         let n = s.seqs.len();
@@ -649,11 +660,18 @@ fn hicache_hybrid_gdn_l2_evict_and_prefetch_restores_gdn_slot() {
     // 3. Follow-up prompt sharing [1..=8] hits L2 KV + L2 GDN snapshot and restores both!
     let mut prompt_a2: Vec<i32> = (1..=8).collect();
     prompt_a2.extend_from_slice(&[30, 31]);
-    let (r3, _rx3) = make_req(3, prompt_a2, 1, None);
+    let (mut r3, _rx3) = make_req(3, prompt_a2, 1, None);
+    r3.sampling.cache_salt = second;
     sched.enqueue(r3);
     let ScheduledWork::Standard(hit) = sched.schedule_next().unwrap() else {
         panic!("expected L2 hybrid hit step");
     };
+    if first != second {
+        assert_eq!(hit.input.positions[0], 0);
+        assert!(hit.restore_gdn_copies.is_empty());
+        assert!(hit.hicache_prefetch_ops.is_empty());
+        return;
+    }
     assert_eq!(hit.input.num_tokens, 2);
     assert_eq!(hit.input.positions, vec![8, 9]);
     assert!(hit.input.reset_state_slots.is_empty());

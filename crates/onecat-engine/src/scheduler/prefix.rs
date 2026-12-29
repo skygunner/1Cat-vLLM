@@ -415,8 +415,11 @@ impl ContinuousScheduler {
             return (0, 0, 0);
         }
         if self.kv_pool.has_hicache() {
-            let m =
-                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
+            let m = self.peek_resident_with_l2(
+                &req.prompt_tokens,
+                &req.vision_images,
+                req.prefix_scope(),
+            );
             if self.hybrid_cache.is_some() {
                 let l1_reuse = self.peek_matched_prefix_blocks(&m.hashes[..m.l1_blocks]);
                 let l2_reuse = self
@@ -427,8 +430,11 @@ impl ContinuousScheduler {
             return (m.l1_blocks, m.l2_blocks, m.total_blocks());
         }
         if self.hybrid_cache.is_some() {
-            let resident =
-                self.peek_resident_hashes(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
+            let resident = self.peek_resident_hashes(
+                &req.prompt_tokens,
+                &req.vision_images,
+                req.prefix_scope(),
+            );
             let reusable = self.peek_matched_prefix_blocks(&resident);
             (reusable, 0, resident.len())
         } else {
@@ -623,8 +629,11 @@ impl ContinuousScheduler {
             return fits(free, min_blocks);
         }
         if self.kv_pool.has_hicache() {
-            let m =
-                self.peek_resident_with_l2(&req.prompt_tokens, &req.vision_images, req.prefix_scope());
+            let m = self.peek_resident_with_l2(
+                &req.prompt_tokens,
+                &req.vision_images,
+                req.prefix_scope(),
+            );
             let l1_matched = self.peek_matched_prefix_blocks(&m.hashes[..m.l1_blocks]);
             let newly_pinned = self
                 .kv_pool

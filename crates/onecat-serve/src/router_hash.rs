@@ -42,6 +42,7 @@ pub(crate) struct SessionAffinityKey {
 /// Precomputed per-request routing metadata shared across failover attempts.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RoutingRequestPlan {
+    pub cache_salt: Option<onecat_engine::request::CacheSalt>,
     pub chunks: Vec<u64>,
     pub tokens: Option<Vec<i32>>,
     pub model: Option<String>,
@@ -313,7 +314,13 @@ pub(crate) fn extract_token_prefix_hashes_aligned(
     let Some(tokens) = extract_router_prompt_tokens(tokenizer, renderer, family, body) else {
         return Vec::new();
     };
-    hash_token_blocks_aligned(&tokens, block_size, uses_shifted_mtp_prefix, 0)
+    let (_, salt) = crate::router_prompt::routing_identity(body);
+    hash_token_blocks_aligned(
+        &tokens,
+        block_size,
+        uses_shifted_mtp_prefix,
+        onecat_engine::request::CacheSalt::namespace(salt, 0),
+    )
 }
 
 /// Extracts a sticky Agent session affinity key (marking `previous_response_id` as stateful).
@@ -380,8 +387,13 @@ pub(crate) fn fnv1a_64_str(s: &str) -> u64 {
 
 /// Extracts canonical 16-byte chunk hashes (`byte_chunk_v1`) from JSON inference payloads.
 pub fn extract_prefix_chunks(body: &[u8]) -> Vec<u64> {
+    let (_, salt) = crate::router_prompt::routing_identity(body);
+    scoped_prefix_chunks(body, onecat_engine::request::CacheSalt::namespace(salt, 0))
+}
+
+pub(crate) fn scoped_prefix_chunks(body: &[u8], scope: u64) -> Vec<u64> {
     let bytes = extract_canonical_bytes(body, PREFIX_CHUNK_BYTES * MAX_PREFIX_CHUNKS);
-    chunk_hash_bytes(&bytes)
+    chunk_hash_bytes_with_seed(&bytes, scope)
 }
 
 fn extract_canonical_bytes(body: &[u8], max_bytes: usize) -> Vec<u8> {
@@ -454,11 +466,15 @@ fn append_text_value(val: &Value, out: &mut Vec<u8>, max_bytes: usize) {
 
 /// Computes deterministic 64-bit FNV-1a fingerprints for fixed-size 16-byte prefix chunks.
 pub fn chunk_hash_bytes(bytes: &[u8]) -> Vec<u64> {
+    chunk_hash_bytes_with_seed(bytes, 0)
+}
+
+fn chunk_hash_bytes_with_seed(bytes: &[u8], scope: u64) -> Vec<u64> {
     bytes
         .chunks(PREFIX_CHUNK_BYTES)
         .take(MAX_PREFIX_CHUNKS)
         .map(|chunk| {
-            let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+            let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ scope;
             for &b in chunk {
                 h ^= u64::from(b);
                 h = h.wrapping_mul(0x0000_0100_0000_01b3);

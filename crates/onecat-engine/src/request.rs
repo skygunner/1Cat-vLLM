@@ -81,7 +81,7 @@ pub trait TokenMaskProvider: Send + Sync {
 }
 
 /// Opaque request namespace. Only the digest crosses the prefill/decode wire.
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CacheSalt([u8; 32]);
 
 impl std::fmt::Debug for CacheSalt {
@@ -96,7 +96,9 @@ impl CacheSalt {
             return Err("cache_salt must be a non-blank string of 1 to 256 UTF-8 bytes");
         }
         let mut digest = [0; 32];
-        digest.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, value.as_bytes()).as_ref());
+        digest.copy_from_slice(
+            ring::digest::digest(&ring::digest::SHA256, value.as_bytes()).as_ref(),
+        );
         Ok(Self(digest))
     }
 
@@ -449,7 +451,10 @@ pub struct GenerateRequest {
 
 impl GenerateRequest {
     pub(crate) fn prefix_scope(&self) -> u64 {
-        CacheSalt::namespace(self.sampling.cache_salt, self.lora_adapter.as_ref().map_or(0, |a| a.cache_id()))
+        CacheSalt::namespace(
+            self.sampling.cache_salt,
+            self.lora_adapter.as_ref().map_or(0, |a| a.cache_id()),
+        )
     }
 }
 

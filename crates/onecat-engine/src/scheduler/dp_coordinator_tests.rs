@@ -596,6 +596,22 @@ fn kv_full_sole_seq_finishes_cleanly_and_oversized_prompt_rejected() {
 
 #[test]
 fn unanchored_partial_prefix_skips_l1_attach_and_l2_recall_recovers_evicted_prefix() {
+    check_l2_recall(None, None);
+}
+
+#[test]
+fn cache_salt_scopes_dp_host_recall() {
+    let a = Some(crate::request::CacheSalt::parse("A").unwrap());
+    let b = Some(crate::request::CacheSalt::parse("B").unwrap());
+    check_l2_recall(a, a);
+    check_l2_recall(a, b);
+    check_l2_recall(None, b);
+}
+
+fn check_l2_recall(
+    seed: Option<crate::request::CacheSalt>,
+    recall: Option<crate::request::CacheSalt>,
+) {
     let mut cfg = test_cfg(1);
     cfg.block_size = 512;
     cfg.usable_kv_pages_per_dp = 5;
@@ -604,7 +620,8 @@ fn unanchored_partial_prefix_skips_l1_attach_and_l2_recall_recovers_evicted_pref
 
     // Save a 2-block (1024-tok) prefix anchored ONLY at block #1 (1024).
     let p_full: Vec<i32> = (1000..2024).collect();
-    let (r1, _rx1) = make_req(1, p_full.clone(), 1);
+    let (mut r1, _rx1) = make_req(1, p_full.clone(), 1);
+    r1.sampling.cache_salt = seed;
     sched.enqueue(r1);
     let s1 = sched.build_next_step().unwrap();
     let d1 = &s1.step_req.dp_batches[0].seqs[0];
@@ -678,9 +695,18 @@ fn unanchored_partial_prefix_skips_l1_attach_and_l2_recall_recovers_evicted_pref
     // Next turn extending p_full MUST recall from L2 Host RAM via ONECAT_KV_XFER_L2_TO_L1!
     let mut p_recall = p_full;
     p_recall.extend_from_slice(&[8881, 8882, 8883]);
-    let (r4, _rx4) = make_req(4, p_recall, 1);
+    let (mut r4, _rx4) = make_req(4, p_recall, 1);
+    r4.sampling.cache_salt = recall;
     sched.enqueue(r4);
     let s4 = sched.build_next_step().unwrap();
+    if crate::request::CacheSalt::namespace(seed, 0)
+        != crate::request::CacheSalt::namespace(recall, 0)
+    {
+        assert!(s4.kv_transfers.is_empty());
+        assert_eq!(s4.step_req.dp_batches[0].seqs[0].start_pos, 0);
+        assert_eq!(sched.snapshot().l2_hits, 0);
+        return;
+    }
     assert!(
         s4.kv_transfers
             .iter()

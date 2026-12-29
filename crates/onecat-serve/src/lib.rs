@@ -652,7 +652,7 @@ pub(crate) async fn models_handler(State(state): State<ServeState>) -> Json<Mode
     }
     let mut data = Vec::with_capacity(1 + adapters.len());
     data.push(ModelCard {
-            supported_parameters: &["cache_salt"],
+        supported_parameters: &["cache_salt"],
         id: state.served_name.clone(),
         object: "model",
         created: state.created_unix,

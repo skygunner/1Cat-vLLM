@@ -16,6 +16,8 @@ pub(crate) const PD_PREFILL_BIN_CONTENT_TYPE: &str = "application/vnd.1cat.pd-pr
 /// 4-byte framing magic identifying a binary `PdPrefillRequest` payload.
 pub(crate) const PD_PREFILL_BIN_MAGIC: &[u8; 4] = b"1CPD";
 const PD_PREFILL_BIN_VERSION: u8 = 1;
+// Older peers ignore unknown JSON fields. Reject salted frames there before any lookup.
+const PD_PREFILL_SALTED_VERSION: u8 = 2;
 const PD_PREFILL_BIN_HEADER_LEN: usize = 12;
 
 /// Minimum internal body ceiling for `/v1/internal/pd/prefill` (1280 MiB).
@@ -52,7 +54,7 @@ struct PdPrefillBinMeta {
     decode_cached_blocks: usize,
 }
 
-/// Encodes `PdPrefillRequest` into a compact binary frame (`1CPD` v1):
+/// Encodes `PdPrefillRequest` into a compact binary frame (`1CPD` v1, v2 for salted KV):
 /// `[4B magic][1B ver][3B reserved][4B meta_len LE][meta JSON][prompt_tokens LE][mrope LE][bitmask LE][raw RGB bytes]`.
 pub(crate) fn encode_pd_prefill_bin(req: &PdPrefillRequest) -> Result<Vec<u8>> {
     let mut rgb_total_bytes = 0usize;
@@ -128,7 +130,11 @@ pub(crate) fn encode_pd_prefill_bin(req: &PdPrefillRequest) -> Result<Vec<u8>> {
 
     let mut out = Vec::with_capacity(total_len);
     out.extend_from_slice(PD_PREFILL_BIN_MAGIC);
-    out.push(PD_PREFILL_BIN_VERSION);
+    out.push(if req.sampling.cache_salt.is_some() {
+        PD_PREFILL_SALTED_VERSION
+    } else {
+        PD_PREFILL_BIN_VERSION
+    });
     out.extend_from_slice(&[0u8; 3]);
     out.extend_from_slice(&meta_len.to_le_bytes());
     out.extend_from_slice(&meta_bytes);
@@ -171,7 +177,7 @@ fn take_slice<'a>(buf: &'a [u8], cursor: &mut usize, len: usize, field: &str) ->
     Ok(slice)
 }
 
-/// Decodes a `1CPD` v1 binary frame back into `PdPrefillRequest`.
+/// Decodes a `1CPD` v1 or v2 binary frame back into `PdPrefillRequest`.
 pub(crate) fn decode_pd_prefill_bin(bytes: &[u8]) -> Result<PdPrefillRequest> {
     if bytes.len() < PD_PREFILL_BIN_HEADER_LEN {
         bail!(
@@ -183,14 +189,17 @@ pub(crate) fn decode_pd_prefill_bin(bytes: &[u8]) -> Result<PdPrefillRequest> {
         bail!("invalid PD binary frame magic");
     }
     let version = bytes[4];
-    if version != PD_PREFILL_BIN_VERSION {
-        bail!("unsupported PD binary frame version {version} (expected {PD_PREFILL_BIN_VERSION})");
+    if !matches!(version, PD_PREFILL_BIN_VERSION | PD_PREFILL_SALTED_VERSION) {
+        bail!("unsupported PD binary frame version {version}");
     }
     let meta_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
     let mut cursor = PD_PREFILL_BIN_HEADER_LEN;
     let meta_slice = take_slice(bytes, &mut cursor, meta_len, "meta_json")?;
     let meta: PdPrefillBinMeta =
         serde_json::from_slice(meta_slice).context("invalid PD binary frame metadata JSON")?;
+    if (version == PD_PREFILL_SALTED_VERSION) != meta.sampling.cache_salt.is_some() {
+        bail!("cache_salt does not match PD frame version");
+    }
 
     let prompt_bytes = meta
         .prompt_tokens_len
@@ -323,6 +332,27 @@ mod tests {
             first_token_bitmask: Some(vec![0xFFFF_0001, 0x0000_00F0]),
             decode_cached_blocks: 32,
         }
+    }
+
+    #[test]
+    fn cache_salt_requires_a_peer_that_understands_the_namespace() {
+        use onecat_engine::request::CacheSalt;
+        let mut req = sample_multimodal_req();
+        let mut legacy = encode_pd_prefill_bin(&req).unwrap();
+        assert_eq!(legacy[4], 1);
+        legacy[4] = 2;
+        assert!(decode_pd_prefill_bin(&legacy).is_err());
+        req.sampling.cache_salt = Some(CacheSalt::parse("private-test-scope").unwrap());
+        let mut frame = encode_pd_prefill_bin(&req).unwrap();
+        assert_eq!(frame[4], 2);
+        let decoded = decode_pd_prefill_bin(&frame).unwrap();
+        assert_eq!(decoded.prompt_tokens, req.prompt_tokens);
+        assert_eq!(
+            CacheSalt::namespace(decoded.sampling.cache_salt, 0),
+            CacheSalt::namespace(req.sampling.cache_salt, 0)
+        );
+        frame[4] = 1;
+        assert!(decode_pd_prefill_bin(&frame).is_err());
     }
 
     #[test]

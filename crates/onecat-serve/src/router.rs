@@ -24,7 +24,7 @@ use crate::router_hash::{
     hash_token_blocks_aligned,
 };
 use crate::router_prompt::{
-    extract_requested_model, extract_router_prompt_tokens, load_router_onecat_tokenizer,
+    extract_router_prompt_tokens, load_router_onecat_tokenizer, routing_identity,
 };
 
 #[path = "router_admin.rs"]
@@ -262,24 +262,7 @@ impl PrefixAwareRouter {
     }
 
     pub fn extract_request_hashes(&self, body: &[u8]) -> Vec<u64> {
-        if let Some(ref tok) = self.tokenizer {
-            let Some(tokens) = extract_router_prompt_tokens(
-                tok,
-                self.chat_renderer.as_deref(),
-                self.model_family,
-                body,
-            ) else {
-                return Vec::new();
-            };
-            hash_token_blocks_aligned(
-                &tokens,
-                self.token_block_size(),
-                self.uses_shifted_mtp_prefix(),
-                0,
-            )
-        } else {
-            extract_prefix_chunks(body)
-        }
+        self.prepare_routing_plan(&HeaderMap::new(), body).chunks
     }
 
     pub(crate) fn prepare_routing_plan(
@@ -288,7 +271,8 @@ impl PrefixAwareRouter {
         body: &[u8],
     ) -> RoutingRequestPlan {
         let session = extract_session_affinity(headers, body);
-        let model = extract_requested_model(body);
+        let (model, cache_salt) = routing_identity(body);
+        let scope = onecat_engine::request::CacheSalt::namespace(cache_salt, 0);
         if let Some(ref tok) = self.tokenizer {
             let tokens = extract_router_prompt_tokens(
                 tok,
@@ -301,20 +285,22 @@ impl PrefixAwareRouter {
                     t,
                     self.token_block_size(),
                     self.uses_shifted_mtp_prefix(),
-                    0,
+                    scope,
                 )
             });
             RoutingRequestPlan {
                 chunks,
                 tokens,
                 model,
+                cache_salt,
                 session,
             }
         } else {
             RoutingRequestPlan {
-                chunks: extract_prefix_chunks(body),
+                chunks: crate::router_hash::scoped_prefix_chunks(body, scope),
                 tokens: None,
                 model,
+                cache_salt,
                 session,
             }
         }
@@ -550,13 +536,7 @@ impl PrefixAwareRouter {
         }
         let mut best: Option<CandidateScore> = None;
         for (idx, load, kv, routed) in candidates {
-            let (matched, denom) = pool[idx].prefix_match_plan(
-                &plan.chunks,
-                plan.tokens.as_deref(),
-                plan.model.as_deref(),
-                block_size,
-                shifted,
-            );
+            let (matched, denom) = pool[idx].prefix_match_plan(plan, block_size, shifted);
             let match_ratio = if denom == 0 {
                 0.0
             } else {

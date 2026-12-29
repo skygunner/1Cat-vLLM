@@ -46,14 +46,25 @@ pub fn load_router_onecat_tokenizer(
     Ok((Arc::new(tok), family))
 }
 
-/// Extracts the requested `model` string (trimmed) for per-worker LoRA prefix-seed lookup.
-pub(crate) fn extract_requested_model(body: &[u8]) -> Option<String> {
-    let val = serde_json::from_slice::<Value>(body).ok()?;
-    val.get("model")
+/// Extract the cache identity alongside the requested adapter, outside the prompt.
+pub(crate) fn routing_identity(
+    body: &[u8],
+) -> (Option<String>, Option<onecat_engine::request::CacheSalt>) {
+    let Ok(val) = serde_json::from_slice::<Value>(body) else {
+        return (None, None);
+    };
+    let model = val
+        .get("model")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 256)
-        .map(ToOwned::to_owned)
+        .map(ToOwned::to_owned);
+    let salt = val
+        .get("cache_salt")
+        .or_else(|| val.get("cache_namespace"))
+        .and_then(Value::as_str)
+        .and_then(|s| onecat_engine::request::CacheSalt::parse(s).ok());
+    (model, salt)
 }
 
 /// Extracts exact worker-aligned token IDs for OpenAI Chat, Anthropic Messages, OpenAI Responses,

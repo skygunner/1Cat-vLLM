@@ -120,9 +120,17 @@ fn parse_cache_salt<'de, D: serde::Deserializer<'de>>(
         .map_err(D::Error::custom)
 }
 
+#[cfg(test)]
+#[path = "cache_salt_tests.rs"]
+mod cache_salt_tests;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ChatCompletionRequest {
-    #[serde(default, alias = "cache_namespace", deserialize_with = "parse_cache_salt")]
+    #[serde(
+        default,
+        alias = "cache_namespace",
+        deserialize_with = "parse_cache_salt"
+    )]
     pub cache_salt: Option<onecat_engine::request::CacheSalt>,
     pub model: Option<String>,
     pub messages: Vec<ChatMessage>,

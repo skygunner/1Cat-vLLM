@@ -158,6 +158,21 @@ fn shifted_mtp_and_lora_seed_and_token_ids_align_with_worker_radix_cache() {
     let lora_sel = router.select_worker_for_plan(&lora_plan, &[]).unwrap();
     assert_eq!(lora_sel.index, 0);
     assert_eq!(lora_sel.matched_chunks, 2);
+    drop(lora_sel);
+
+    // Same tokens and adapter, separate namespace. The old worker digest cannot match.
+    let mut salted: serde_json::Value = serde_json::from_slice(&lora_body).unwrap();
+    salted["cache_salt"] = json!("A");
+    let salted_body = serde_json::to_vec(&salted).unwrap();
+    let scoped = router.prepare_routing_plan(&HeaderMap::new(), &salted_body);
+    assert_eq!(scoped.tokens, lora_plan.tokens);
+    assert_ne!(scoped.chunks, lora_plan.chunks);
+    assert_ne!(
+        extract_prefix_chunks(&salted_body),
+        extract_prefix_chunks(&lora_body)
+    );
+    let sel = router.select_worker_for_plan(&scoped, &[]).unwrap();
+    assert_eq!(sel.matched_chunks, 0);
 }
 
 #[test]

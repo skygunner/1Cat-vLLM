@@ -433,7 +433,9 @@ impl DpLockstepScheduler {
                     &item.req.vision_images,
                     self.cfg.block_size,
                 );
-                let (matched, grp_hash) = self.prefix_dir.estimate_best_match(&ptoks, item.req.prefix_scope());
+                let (matched, grp_hash) = self
+                    .prefix_dir
+                    .estimate_best_match(&ptoks, item.req.prefix_scope());
                 let uncached = item.req.prompt_tokens.len().saturating_sub(matched);
                 WaitingOrderKey {
                     lane: if item.is_preempted() {
@@ -516,9 +518,12 @@ impl DpLockstepScheduler {
             {
                 continue;
             }
-            let decision = self
-                .prefix_dir
-                .route(&salted, item_ref.req.prefix_scope(), &loads, self.cfg.max_slots_per_dp);
+            let decision = self.prefix_dir.route(
+                &salted,
+                item_ref.req.prefix_scope(),
+                &loads,
+                self.cfg.max_slots_per_dp,
+            );
             let Some(mut decision) = decision else {
                 break;
             };
@@ -721,7 +726,11 @@ impl DpLockstepScheduler {
             );
             let commit_tokens = salted_commit.as_ref();
             let full_blocks = commit_tokens.len() / self.cfg.block_size;
-            let key = PrefixKey::from_tokens_for_lora(commit_tokens, self.cfg.block_size, seq.req.prefix_scope());
+            let key = PrefixKey::from_tokens_for_lora(
+                commit_tokens,
+                self.cfg.block_size,
+                seq.req.prefix_scope(),
+            );
             let tip_hash = key.block_hashes.last().copied().unwrap_or(0);
             if tip_hash != 0
                 && self

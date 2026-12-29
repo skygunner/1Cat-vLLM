@@ -279,10 +279,9 @@ impl DpLockstepScheduler {
     ) -> (usize, Option<u64>) {
         let (seq_id, scope) = (req.id, req.prefix_scope());
         if !self.cfg.enable_prefix_cache {
-            let _ =
-                self.partitions[target_dp]
-                    .kv_pool
-                    .register_sequence_for_lora(seq_id, prompt_tokens, false, scope);
+            let _ = self.partitions[target_dp]
+                .kv_pool
+                .register_sequence_for_lora(seq_id, prompt_tokens, false, scope);
             return (0, None);
         }
         let prompt_len = prompt_tokens.len();
@@ -316,7 +315,12 @@ impl DpLockstepScheduler {
                 }
                 if let Ok(m) = self.partitions[target_dp]
                     .kv_pool
-                    .register_sequence_with_limit_for_lora(seq_id, prompt_tokens, l1_anchored, scope)
+                    .register_sequence_with_limit_for_lora(
+                        seq_id,
+                        prompt_tokens,
+                        l1_anchored,
+                        scope,
+                    )
                 {
                     let cached = m.cached_tokens.min(prompt_len.saturating_sub(1));
                     let matched_blocks = cached / bs;
@@ -506,7 +510,12 @@ impl DpLockstepScheduler {
             (!s.is_prefilling() && s.req.prompt_tokens.len() >= bs.saturating_mul(3)).then(|| {
                 let salted =
                     vision_salted_prefix_tokens(&s.req.prompt_tokens, &s.req.vision_images, bs);
-                (s.dp_rank, s.req_slot, salted.into_owned(), s.req.prefix_scope())
+                (
+                    s.dp_rank,
+                    s.req_slot,
+                    salted.into_owned(),
+                    s.req.prefix_scope(),
+                )
             })
         }) else {
             return;

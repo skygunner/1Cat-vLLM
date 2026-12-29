@@ -164,6 +164,17 @@ fn exact_handoff_at_prompt_len_minus_one_and_mtp_shifted_tokens_alignment() {
 
 #[test]
 fn prefix_cache_hit_preserves_restore_gdn_copies_on_chunk_zero_only() {
+    use crate::request::CacheSalt;
+    let a = Some(CacheSalt::parse("A").unwrap());
+    check_lane_prefix(None, None);
+    check_lane_prefix(a, a);
+    check_lane_prefix(a, Some(CacheSalt::parse("B").unwrap()));
+}
+
+fn check_lane_prefix(
+    seed: Option<crate::request::CacheSalt>,
+    follow: Option<crate::request::CacheSalt>,
+) {
     let tok = dummy_tokenizer();
     let kv = PagedKvPool::new(512, 16, true);
     let mut sched = ContinuousScheduler::new(kv, 16, 8, 2048, 8192, true, 0, 0, vec![63])
@@ -174,7 +185,8 @@ fn prefix_cache_hit_preserves_restore_gdn_copies_on_chunk_zero_only() {
     let prefix: Vec<i32> = (0..32).map(|i| i % 50).collect();
     let mut p1 = prefix.clone();
     p1.extend_from_slice(&[40, 41]);
-    let (r1, _, _rx1) = make_req(1, p1);
+    let (mut r1, _, _rx1) = make_req(1, p1);
+    r1.sampling.cache_salt = seed;
     sched.enqueue(r1);
     let ScheduledWork::Standard(s1) = sched.schedule_next().unwrap() else {
         panic!("expected short prefill chunk 1");
@@ -192,11 +204,17 @@ fn prefix_cache_hit_preserves_restore_gdn_copies_on_chunk_zero_only() {
     // Turn 2: long prompt sharing 32-token prefix offloads to lane with restore on chunk 0 only.
     let mut long_prompt = prefix;
     long_prompt.extend((0..3000).map(|i| (i + 7) % 50));
-    let (r2, _, _rx2) = make_req(2, long_prompt);
+    let (mut r2, _, _rx2) = make_req(2, long_prompt);
+    r2.sampling.cache_salt = follow;
     sched.enqueue(r2);
     assert_eq!(sched.try_admit_to_lane(), 1);
 
     let c0 = sched.next_lane_chunk(PrefillLaneTier::Full).unwrap();
+    if seed != follow {
+        assert_eq!(c0.input.step.positions[0], 0);
+        assert!(c0.input.restore_gdn_copies.is_empty());
+        return;
+    }
     assert_eq!(c0.input.step.positions[0], 32);
     assert!(c0.input.step.reset_state_slots.is_empty());
     assert_eq!(c0.input.restore_gdn_copies.len(), 1);

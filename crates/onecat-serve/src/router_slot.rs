@@ -212,26 +212,30 @@ impl WorkerSlot {
             .unwrap_or(0)
     }
 
+    fn plan_chunks<'a>(
+        &self,
+        plan: &'a RoutingRequestPlan,
+        block_size: usize,
+        uses_shifted_mtp: bool,
+    ) -> std::borrow::Cow<'a, [u64]> {
+        let adapter = self.lora_seed_for(plan.model.as_deref());
+        if adapter != 0
+            && let Some(tokens) = &plan.tokens
+        {
+            let scope = onecat_engine::request::CacheSalt::namespace(plan.cache_salt, adapter);
+            return hash_token_blocks_aligned(tokens, block_size, uses_shifted_mtp, scope).into();
+        }
+        plan.chunks.as_slice().into()
+    }
+
     pub(super) fn prefix_match_plan(
         &self,
-        chunks: &[u64],
-        tokens: Option<&[i32]>,
-        model: Option<&str>,
+        plan: &RoutingRequestPlan,
         block_size: usize,
         uses_shifted_mtp: bool,
     ) -> (usize, usize) {
-        let lora_seed = self.lora_seed_for(model);
-        let owned_lora_chunks;
-        let active_chunks = if lora_seed != 0
-            && let Some(toks) = tokens
-        {
-            owned_lora_chunks =
-                hash_token_blocks_aligned(toks, block_size, uses_shifted_mtp, lora_seed);
-            owned_lora_chunks.as_slice()
-        } else {
-            chunks
-        };
-        (self.prefix_match(active_chunks), active_chunks.len())
+        let chunks = self.plan_chunks(plan, block_size, uses_shifted_mtp);
+        (self.prefix_match(&chunks), chunks.len())
     }
 
     fn prefix_match(&self, chunks: &[u64]) -> usize {
@@ -326,14 +330,7 @@ impl SelectedWorker {
         block_size: usize,
         uses_shifted_mtp: bool,
     ) {
-        let lora_seed = self.guard.worker.lora_seed_for(plan.model.as_deref());
-        if lora_seed != 0
-            && let Some(ref toks) = plan.tokens
-        {
-            let h = hash_token_blocks_aligned(toks, block_size, uses_shifted_mtp, lora_seed);
-            self.guard.worker.record_prefix(&h);
-        } else {
-            self.guard.worker.record_prefix(&plan.chunks);
-        }
+        let worker = &self.guard.worker;
+        worker.record_prefix(&worker.plan_chunks(plan, block_size, uses_shifted_mtp));
     }
 }
