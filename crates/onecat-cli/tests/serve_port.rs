@@ -28,7 +28,7 @@ fn serve_on_a_port_in_use_ends_before_it_looks_for_the_model() {
 }
 
 #[test]
-fn auth_policy_precedes_binding_and_model_loading() {
+fn auth_policy_precedes_binding_and_backend_loading() {
     // Occupy loopback so even allowed wildcard configurations cannot start listening.
     let guard = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = guard.local_addr().unwrap().port().to_string();
@@ -38,6 +38,10 @@ fn auth_policy_precedes_binding_and_model_loading() {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_onecat"));
                 command
                     .args(["serve", "--model", "/nonexistent/model", "--port", &port])
+                    .env_remove("LD_LIBRARY_PATH")
+                    .env_remove("ONECAT_BACKEND_LIB")
+                    .env_remove("ONECAT_BACKEND_LIB_DIR")
+                    .env_remove("ONECAT_SM70_LIB_DIR")
                     .env_remove("ONECAT_HARDENED")
                     .env_remove("ONECAT_API_KEY");
                 if local {
