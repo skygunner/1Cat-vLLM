@@ -6,7 +6,8 @@ d128-global	active	f92cbeabe5,bc0d159a8f	2261	SM70 全局 INT8 D128、warp vote 
 swa-edit	paused	be395874cc	2260	编辑后缀时额外 SWA 快照	采用 #2260。对照加 #2379 后通过编辑回归，纯 main 受编译阻塞。长命中另见 swa-long-hit	tail_snapshot_tests，短改写与长命中后改写
 deploy-profiles	local	6fd0ba5ce2,9a057f279a,342e5f00bc,132d58d4ee,9360fcd151,cb6d571d27,d4b3d45b97,f333990e00	-	双卡生产配置、认证、GPU 校验、C1/C2/C4	保留默认 C1 192K；区分试用包、旧 C1 1024 回退和 256K 可选配置	test-config.sh、GPU UUID 顺序、NVLink、IPv6、无密钥拒绝
 budget-api	shrunk	7c4b898e74,c1c71a2ec0	2278	多段 Harmony 共用思考预算与服务默认值	采用 #2278 的计数机制，保留默认预算、显式关闭优先级与 Responses 用量	多轮、推测验证、0 预算、流式与非流式
-telemetry	active	6a41af700b,cfea785595	-	发现接口、计时字段及前台速率	保留探测别名和补充计时，区分无数据与零吞吐。名称另见 tarnik	models、timings、空闲状态、SSE、实际新增 token
+telemetry	active	6a41af700b,cfea785595,eba207315e	-	发现接口、计时字段及前台速率	保留实测阶段计时，缺测省略，DP 按分块计算，PD 传递预填充耗时。名称另见 tarnik	models、timings、空闲状态、SSE、抢占重入、实际新增 token
+cache-salt	active	c541c1c131,9eaa14832e,14572c766e	-	Chat 请求级 KV 缓存隔离和按模型能力声明	按原有块链隔离，复核路由、状态快照和分层缓存，旧 PD 节点须拒绝带 salt 的新帧	新组零命中、交错重测、普通与推测解码、双并发、取消、淘汰
 tiered-kv	shrunk	00a33b55cc	2331	热区分区内读写与 scale stride	采用 #2331 的热区边界。保留每 token 完整浮点 scale 校验及 32 字节负例	test_tiered_kv，满池、溢出与错误 stride
 gpu-gates	active	5dbb47fcb4,d2e2bbd1a1	-	SM70 跳过缺卡测试、传递失败、PCI 设备对应	保留 PCI 对应及失败传递。新四卡路径缺卡时以 77 标记跳过	双卡跳过四卡用例、注入构建失败、反序 UUID
 responses	active	4053e7919d,e5eb663a61,f5be0ea12b,d9269ab54e	-	Responses 和 Chat 的推理、阶段、截断与 usage	保留阶段与预算输出，合入上游命名空间和工具优先的 JSON 验证，Realtime 不转发阶段标记	Harmony、隐式推理、截断头、JSON、工具、流式终止与 usage

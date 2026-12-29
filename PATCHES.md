@@ -2,7 +2,7 @@
 
 由 `bash tools/fork/forkctl.sh render` 生成，编辑 [源清单](docs/fork/patches.tsv)。[维护流程](docs/fork/README.md) · [生产回执](docs/fork/production.json)
 
-完整集成基线 `52387981e00a6bc56c6c2be0b5b3ed14a910f4b5`。生产 `dual-v100-glimmer-p13.2`，构建 `20329090b7887bbe9caa62cb35e6a08edb90c298`。状态描述本地职责，PR 合并后仍须复评。
+完整集成基线 `52387981e00a6bc56c6c2be0b5b3ed14a910f4b5`。生产 `dual-v100-glimmer-p13.3`，构建 `eba207315ee89f4e94f097e46040f55b4fdc7524`。状态描述本地职责，PR 合并后仍须复评。
 
 | ID | 状态 | 本地职责 | 关联 PR | 复评重点 | 回归 |
 |---|---|---|---|---|---|
@@ -13,7 +13,8 @@
 | swa-edit | paused | 编辑后缀时额外 SWA 快照 | [#2260](https://github.com/1CatAI/1CatRT/pull/2260) | 采用 #2260。对照加 #2379 后通过编辑回归，纯 main 受编译阻塞。长命中另见 swa-long-hit | tail_snapshot_tests，短改写与长命中后改写 |
 | deploy-profiles | local | 双卡生产配置、认证、GPU 校验、C1/C2/C4 |  | 保留默认 C1 192K；区分试用包、旧 C1 1024 回退和 256K 可选配置 | test-config.sh、GPU UUID 顺序、NVLink、IPv6、无密钥拒绝 |
 | budget-api | shrunk | 多段 Harmony 共用思考预算与服务默认值 | [#2278](https://github.com/1CatAI/1CatRT/pull/2278) | 采用 #2278 的计数机制，保留默认预算、显式关闭优先级与 Responses 用量 | 多轮、推测验证、0 预算、流式与非流式 |
-| telemetry | active | 发现接口、计时字段及前台速率 |  | 保留探测别名和补充计时，区分无数据与零吞吐。名称另见 tarnik | models、timings、空闲状态、SSE、实际新增 token |
+| telemetry | active | 发现接口、计时字段及前台速率 |  | 保留实测阶段计时，缺测省略，DP 按分块计算，PD 传递预填充耗时。名称另见 tarnik | models、timings、空闲状态、SSE、抢占重入、实际新增 token |
+| cache-salt | active | Chat 请求级 KV 缓存隔离和按模型能力声明 |  | 按原有块链隔离，复核路由、状态快照和分层缓存，旧 PD 节点须拒绝带 salt 的新帧 | 新组零命中、交错重测、普通与推测解码、双并发、取消、淘汰 |
 | tiered-kv | shrunk | 热区分区内读写与 scale stride | [#2331](https://github.com/1CatAI/1CatRT/pull/2331) | 采用 #2331 的热区边界。保留每 token 完整浮点 scale 校验及 32 字节负例 | test_tiered_kv，满池、溢出与错误 stride |
 | gpu-gates | active | SM70 跳过缺卡测试、传递失败、PCI 设备对应 |  | 保留 PCI 对应及失败传递。新四卡路径缺卡时以 77 标记跳过 | 双卡跳过四卡用例、注入构建失败、反序 UUID |
 | responses | active | Responses 和 Chat 的推理、阶段、截断与 usage |  | 保留阶段与预算输出，合入上游命名空间和工具优先的 JSON 验证，Realtime 不转发阶段标记 | Harmony、隐式推理、截断头、JSON、工具、流式终止与 usage |
