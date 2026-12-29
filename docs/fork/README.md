@@ -32,7 +32,7 @@ ctl=tools/fork/forkctl.sh
 | `integrate/*`、`candidate/*` | 从当轮 dev 分出。记录候选构建 SHA，后续改代码要重新构建验证。 |
 | `prod`、`dual-v100-glimmer-pN[.M]` | 同一已部署源码提交及不可移动的注解标签。试用 RC、运行状态、验收结果分别记录。 |
 | [upstream.lock](upstream.lock) | dev 已完整集成的上游 SHA。不能用最近 fetch、release 或贡献分支的 SHA 代替。 |
-| [production.json](production.json) | 实际构建、该次上游基线、标签、配置名、两份文件摘要和[验收证据](evidence/p13.2.md)。启动状态须另查 PID、端口与 GPU。 |
+| [production.json](production.json) | 实际构建、该次上游基线、标签、配置名、两份文件摘要。另见 [P13.4 验收证据](evidence/p13.4.md)和 [Trident 登记清单](evidence/p13.4.json)。启动状态须另查 PID、端口与 GPU。 |
 
 `status` 核对本地生产引用和父链，`deployed` 再比对生产路径的文件摘要，`remote` 严格比对三个 GitHub 引用，尚未推送时会报告差异。新克隆需先核实远端 prod、取回对应标签并建立本地跟踪分支。禁止用候选重置未知生产状态。
 

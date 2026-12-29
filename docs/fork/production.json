@@ -1,13 +1,13 @@
 {
-  "tag": "dual-v100-glimmer-p13.3",
-  "build": "eba207315ee89f4e94f097e46040f55b4fdc7524",
+  "tag": "dual-v100-glimmer-p13.4",
+  "build": "a5a87869d4334bf69de0891bbfeecfa6413d9a47",
   "upstream_base": "52387981e00a6bc56c6c2be0b5b3ed14a910f4b5",
-  "previous": "dual-v100-glimmer-p13.2",
+  "previous": "dual-v100-glimmer-p13.3",
   "profile": "phase2-prefill-192k",
   "validation": "offline",
   "sha256": {
-    "crates/target/release/onecat": "c56b96f3f4279a5c09f7ce1872df4336eced66f390baec02fecfbd6afbf87b06",
-    "build/cpp/lib1cat_sm70.so": "f050f49552013e93e0b169a1ac5325201b7a9def240b018cd5c722b5d995bc33"
+    "crates/target/release/onecat": "3a3c160f905e072d9b24611dd277c18a35038db34fd5d1c8cc590dad52e8884f",
+    "build/cpp/lib1cat_sm70.so": "70e90e8b2f42009673563e154e768cd2dd24fbbede576e144098c594f610cb3a"
   },
-  "evidence": "docs/fork/evidence/p13.3.md"
+  "evidence": "docs/fork/evidence/p13.4.md"
 }
