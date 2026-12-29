@@ -370,6 +370,7 @@ pub async fn onecat_status_handler(State(state): State<ServeState>) -> Json<Valu
             "l2_state": crate::metrics_spec::build_prefix_state_l2_status(&st.prefix_state_l2),
         },
         "throughput": build_throughput_status(&st, &state.metrics),
+        "realtime": state.metrics.realtime.status_json(),
         "startup": build_startup_status(startup, ple_warmup_status()),
     }))
 }
@@ -758,7 +759,6 @@ mod tests {
             assert_eq!(parsed.content, long_dec);
             assert_eq!(parsed.phases, vec![(7, "phase")]);
         }
-
         let nested = r#"{"outer":{"ids":[18446744073709551617,-9223372036854775809],"vals":[392767522107398.7500031,1.234567890123456789e-25],"quoted":"73194681231709123344"}}"#;
         let mut nested_out = parsed_with(nested);
         finalize_structured_content(&json_obj, &mut nested_out, "test");

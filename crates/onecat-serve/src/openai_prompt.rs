@@ -20,7 +20,7 @@ use crate::chat_template::{
 };
 use crate::grammar::{
     JsonSchemaCompiler, ResponseFormat, StructuredConstraint, ToolChoice, ToolGrammarOptions,
-    compile_tool_grammar, parse_openai_tool_choice,
+    compile_tool_grammar_with_response, parse_openai_tool_choice,
 };
 use crate::metrics::{ActiveRequestGuard, EndpointKind};
 use crate::openai_types::{
@@ -30,7 +30,10 @@ use crate::otel::ActiveRequestSpan;
 use crate::parsers::ParserFamily;
 use crate::vision_input;
 
-use super::bad_request;
+pub(super) fn bad_request(guard: ActiveRequestGuard, msg: impl Into<String>) -> Response {
+    guard.finish_err();
+    crate::openai_types::openai_error(StatusCode::BAD_REQUEST, "invalid_request_error", msg)
+}
 
 pub(crate) const KV_CAPACITY_ERR_TYPE: &str = "kv_capacity_exceeded";
 pub(crate) const KV_CAPACITY_ERR_MSG: &str =
@@ -345,7 +348,7 @@ pub(crate) fn prepare_chat_prompt(
             tools: tool_choice.template_tools(tools_slice),
             extra_kwargs: input.chat_template_kwargs.as_ref(),
         },
-    );
+    )?;
     let ReasoningParse {
         parse_reasoning,
         implicit_thinking,
@@ -357,9 +360,10 @@ pub(crate) fn prepare_chat_prompt(
             c
         }
     });
-    let tool_constraint = compile_tool_grammar(
+    let tool_constraint = compile_tool_grammar_with_response(
         tools_slice,
         &tool_choice,
+        constraint.as_ref(),
         ToolGrammarOptions {
             family: parser_family,
             parallel_tool_calls,
@@ -520,7 +524,7 @@ fn resolve_enable_thinking(
         return Some(b);
     }
     if let Some(eff) = reasoning_effort {
-        return Some(!eff.eq_ignore_ascii_case("none") && !eff.eq_ignore_ascii_case("off"));
+        return Some(!crate::chat_template::turns_thinking_off(eff));
     }
     kwargs
         .and_then(|m| m.get("enable_thinking"))

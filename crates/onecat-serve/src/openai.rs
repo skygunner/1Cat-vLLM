@@ -18,7 +18,7 @@ use uuid::Uuid;
 pub(crate) mod openai_prompt;
 
 use self::openai_prompt::{
-    ChatPromptInput, EncodedChatPrompt, PreparedChatPrompt, encode_chat_prompt,
+    ChatPromptInput, EncodedChatPrompt, PreparedChatPrompt, bad_request, encode_chat_prompt,
     openai_finish_reason_error, prepare_chat_prompt, validate_kv_capacity,
 };
 use crate::ServeState;
@@ -381,7 +381,9 @@ pub async fn chat_completions_handler(
                 .map(|ids| ids.len())
                 .unwrap_or(0);
         }
-        if let Some(ref c) = constraint {
+        if parsed.tool_calls.is_empty()
+            && let Some(ref c) = constraint
+        {
             finalize_structured_content(
                 c,
                 &mut parsed,
@@ -780,11 +782,6 @@ fn finish_nonstream_metrics(
     }
     span.record_tokens(prompt_len, total_completion);
     guard.metrics().record_tokens(prompt_len, total_completion);
-}
-
-fn bad_request(guard: ActiveRequestGuard, msg: impl Into<String>) -> Response {
-    guard.finish_err();
-    openai_error(StatusCode::BAD_REQUEST, "invalid_request_error", msg)
 }
 
 #[cfg(test)]

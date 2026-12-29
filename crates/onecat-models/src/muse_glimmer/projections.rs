@@ -112,6 +112,7 @@ pub(super) fn project_swiglu_mlp(
     sc: &MuseGlimmerScratch,
     a: DevicePtr,
     hidden_k16_valid: bool,
+    want_k16: bool,
     inter_local: i32,
     num_tokens: i32,
     ws_ptr: DeviceMutPtr,
@@ -133,7 +134,11 @@ pub(super) fn project_swiglu_mlp(
                 a_k16,
                 weights: &ws,
                 outputs: &outs,
-                out_k16: DeviceMutPtr::from_buf(&sc.d_mlp_mid_k16),
+                out_k16: if want_k16 {
+                    DeviceMutPtr::from_buf(&sc.d_mlp_mid_k16)
+                } else {
+                    DeviceMutPtr::null()
+                },
                 ba_tail: None,
                 dp: None,
                 num_tokens,

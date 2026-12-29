@@ -20,8 +20,9 @@ use crate::chat_template::{
     validate_tool_result_references,
 };
 use crate::grammar::{
-    JsonSchemaCompiler, StructuredConstraint, ToolChoice, ToolGrammarOptions, compile_tool_grammar,
-    parse_anthropic_tool_choice, resolve_active_mask_constraint,
+    JsonSchemaCompiler, StructuredConstraint, ToolChoice, ToolGrammarOptions,
+    compile_tool_grammar_with_response, parse_anthropic_tool_choice,
+    resolve_active_mask_constraint,
 };
 use crate::lora_api::resolve_requested_lora;
 use crate::metrics::{ActiveRequestGuard, EndpointKind};
@@ -62,7 +63,7 @@ pub(crate) fn resolve_anthropic_thinking(
         return (Some(enabled), resolved_eff);
     }
     if let Some(ref e) = eff {
-        let enabled = !e.eq_ignore_ascii_case("none") && !e.eq_ignore_ascii_case("off");
+        let enabled = !crate::chat_template::turns_thinking_off(e);
         return (Some(enabled), eff);
     }
     (None, None)
@@ -179,7 +180,7 @@ pub(crate) fn prepare_anthropic_prompt(
             tools: tool_choice.template_tools(tools_slice),
             extra_kwargs: input.chat_template_kwargs.as_ref(),
         },
-    );
+    )?;
     let ReasoningParse {
         parse_reasoning,
         implicit_thinking,
@@ -191,9 +192,10 @@ pub(crate) fn prepare_anthropic_prompt(
             c
         }
     });
-    let tool_constraint = compile_tool_grammar(
+    let tool_constraint = compile_tool_grammar_with_response(
         tools_slice,
         &tool_choice,
+        constraint.as_ref(),
         ToolGrammarOptions {
             family: parser_family,
             parallel_tool_calls,
@@ -506,7 +508,9 @@ pub async fn anthropic_messages_handler(
         guard.finish_err();
         return resp;
     }
-    if let Some(ref c) = constraint {
+    if parsed.tool_calls.is_empty()
+        && let Some(ref c) = constraint
+    {
         finalize_structured_content(
             c,
             &mut parsed,
@@ -681,3 +685,7 @@ pub(crate) async fn collect_anthropic_nonstream_with_progress(
 #[cfg(test)]
 #[path = "anthropic_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "anthropic_tool_reference_tests.rs"]
+mod tool_reference_tests;

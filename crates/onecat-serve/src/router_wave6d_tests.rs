@@ -62,12 +62,9 @@ fn make_test_tokenizer(extra_tokens: &[&str]) -> Arc<OnecatTokenizer> {
 #[test]
 fn shifted_mtp_and_lora_seed_and_token_ids_align_with_worker_radix_cache() {
     let tok = make_test_tokenizer(&["alpha", "beta", "gamma", "delta"]);
-    let renderer = Arc::new(ChatTemplateRenderer::from_template_str(
-        None,
-        "",
-        "",
-        TemplateFamily::QwenChatMl,
-    ));
+    let renderer = Arc::new(
+        ChatTemplateRenderer::from_template_str(None, "", "", TemplateFamily::QwenChatMl).unwrap(),
+    );
     let router = PrefixAwareRouter::with_onecat_tokenizer_renderer_and_family(
         RouterConfig {
             workers: vec![
@@ -91,16 +88,18 @@ fn shifted_mtp_and_lora_seed_and_token_ids_align_with_worker_radix_cache() {
         ]
     }))
     .unwrap();
-    let worker_rendered = renderer.render(
-        &[
-            TemplateMessage::simple("system", "w0 w1 w2 w3"),
-            TemplateMessage::simple("user", "w4 w5 w6 w7 w8 w9 w10 w11"),
-        ],
-        &RenderOptions {
-            add_generation_prompt: true,
-            ..RenderOptions::default()
-        },
-    );
+    let worker_rendered = renderer
+        .render(
+            &[
+                TemplateMessage::simple("system", "w0 w1 w2 w3"),
+                TemplateMessage::simple("user", "w4 w5 w6 w7 w8 w9 w10 w11"),
+            ],
+            &RenderOptions {
+                add_generation_prompt: true,
+                ..RenderOptions::default()
+            },
+        )
+        .unwrap();
     let worker_tokens: Vec<i32> = tok
         .encode_prompt(&worker_rendered.text)
         .unwrap()
@@ -219,7 +218,7 @@ fn session_affinity_lru_ttl_and_sticky_load_priority() {
 }
 
 #[tokio::test]
-async fn capacity_503_with_stalled_body_times_out_and_releases_worker() {
+async fn stalled_503_body_times_out_and_releases_dp_and_pd_workers() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let stalled = Router::new().route(
@@ -236,21 +235,32 @@ async fn capacity_503_with_stalled_body_times_out_and_releases_worker() {
         ..Default::default()
     })
     .unwrap();
-    let req = Request::post("/v1/responses")
-        .header("content-type", "application/json")
-        .body(Body::from(r#"{"input":"hello"}"#))
-        .unwrap();
-    let result = tokio::time::timeout(
-        Duration::from_secs(3),
-        build_dp_router(Arc::clone(&pool)).oneshot(req),
-    )
-    .await;
-    server.abort();
-    assert_eq!(
-        result.unwrap().unwrap().status(),
-        StatusCode::GATEWAY_TIMEOUT
+    let pd = PdDisaggRouter::new(RouterConfig {
+        prefill_workers: vec![format!("http://{addr}")],
+        decode_workers: vec![format!("http://{addr}")],
+        request_timeout_secs: 1,
+        ..Default::default()
+    })
+    .unwrap();
+    let send = |app: Router| async move {
+        let req = Request::post("/v1/responses")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"input":"hello"}"#))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), app.oneshot(req))
+            .await
+            .map(|response| response.unwrap().status())
+    };
+    let statuses = tokio::join!(
+        send(build_dp_router(Arc::clone(&pool))),
+        send(build_pd_router(Arc::clone(&pd))),
     );
+    server.abort();
+    let timeout = StatusCode::GATEWAY_TIMEOUT;
+    assert_eq!(statuses, (Ok(timeout), Ok(timeout)));
     assert_eq!(pool.total_in_flight(), 0);
+    assert_eq!(pd.prefill_pool().total_in_flight(), 0);
+    assert_eq!(pd.decode_pool().total_in_flight(), 0);
 }
 
 #[tokio::test]
@@ -463,7 +473,8 @@ fn sleep_in_progress_survives_ready_poll_and_empty_messages_returns_400_error() 
     ops.set_sleep_in_progress(false);
     assert!(!ops.is_sleeping());
 
-    let tmpl = ChatTemplateRenderer::from_template_str(None, "", "", TemplateFamily::Qwen4);
+    let tmpl =
+        ChatTemplateRenderer::from_template_str(None, "", "", TemplateFamily::Qwen4).unwrap();
     let err = crate::openai::openai_prompt::prepare_chat_prompt(
         &tmpl,
         crate::parsers::ParserFamily::Qwen4,

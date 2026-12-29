@@ -4,18 +4,23 @@
 
 pub mod cancel_gate;
 pub mod dcp;
+pub mod dcp_block_copy;
 pub mod dense_ops;
 pub mod dflash2;
 pub mod embed_pool;
 pub mod gdn_pool;
 pub mod graph_runner;
 pub mod kv_arena;
+pub mod kv_budget;
 pub mod lm_head;
 mod lm_head_fast;
 pub mod lm_head_quant;
 pub mod lora;
 pub mod moe_dispatch;
 pub mod parts;
+mod slot_ring;
+#[cfg(test)]
+mod slot_ring_tests;
 pub mod spec_driver;
 pub mod spec_selector;
 pub mod spec_stochastic;
@@ -24,12 +29,16 @@ pub mod split_save;
 pub mod step_io;
 mod step_io_ring;
 pub mod tiered_kv;
+pub mod two_part_prefill;
 pub mod vision_bridge;
+
+pub(crate) use slot_ring::{SlotClaim, SlotRing};
 
 pub use cancel_gate::{
     CANCEL_PACER_MIN_TOKENS, ForwardOutcome, LayerCancelPacer, StepCancelContext, StepCancelGate,
 };
 pub use dcp::{DcpAttentionArgs, DcpAttentionState, VocabParallelEmbed};
+pub use dcp_block_copy::{DcpBlockPool, DcpBlockRegion, DcpCopyStaging, copy_dcp_blocks};
 pub use dense_ops::{DenseGqaBuffers, DenseGqaDims, forward_dense_gqa_attn, forward_dense_mlp};
 pub use dflash2::{
     DFLASH2_LEGACY_META_LEN, DFLASH2_MAX_TARGETS, DFLASH2_META_LEN, DFlash2CtxScratch,
@@ -48,6 +57,10 @@ pub use gdn_pool::{
 };
 pub use graph_runner::{BucketedGraphRunner, DEFAULT_PRIORITY_BUCKETS, GraphBucketPolicy};
 pub use kv_arena::{KvBlockSliceDesc, KvLayerStorage, KvPageFirstPacker, PagedKvArena};
+pub use kv_budget::{
+    DEFAULT_DEFERRED_RUNTIME_BYTES, LiveKvBudget, PostKvDeferredReserve, compute_live_kv_budget,
+    default_graph_headroom_bytes, query_live_kv_budget, target_free_vram_bytes,
+};
 pub use lm_head::{LmHeadConfig, LmHeadWeight, UnifiedLmHead, finish_ngram_verify_lm_head};
 pub use lm_head_quant::{BoundedW8A8State, HotNvfp4DraftHead, HotQpnDraftHead, PackedQpnWeight};
 pub use moe_dispatch::{MoeExpertDims, MoeExperts, MoeForwardArgs, forward_moe_experts};
@@ -66,6 +79,10 @@ pub use step_io::{StepDeviceStaging, StepStagingConfig};
 pub use tiered_kv::{
     TIERED_OVERFLOW_GRAPH_BIT, TieredKvConfig, TieredKvLaneScratch, TieredKvShared,
     TieredKvTelemetry,
+};
+pub use two_part_prefill::{
+    PartSliceMeta, TwoPartDeviceMeta, TwoPartId, TwoPartMetaBuf, TwoPartPlan, TwoPartPolicy,
+    TwoPartSublayer, TwoPartWsPartition, run_two_part_layers,
 };
 pub use vision_bridge::{VisionBridge, VisionEmbedCacheHook};
 

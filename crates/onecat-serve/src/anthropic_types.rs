@@ -15,6 +15,7 @@ use crate::chat_template::{
 };
 use crate::grammar::ResponseFormat;
 use crate::sampling_defaults::extract_anthropic_document_text;
+use crate::tool_history::history_arguments;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AnthropicContentBlock {
@@ -30,6 +31,8 @@ pub struct AnthropicContentBlock {
     pub tool_use_id: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default)]
+    pub tool_name: Option<String>,
     #[serde(default)]
     pub input: Option<Value>,
     #[serde(default)]
@@ -255,6 +258,13 @@ pub fn try_anthropic_to_template_messages(
                             let t = require_anthropic_text(blk.text, "system", idx, &blk.kind)?;
                             parts.push(t);
                         }
+                        "tool_reference" => {
+                            parts.push(crate::tool_reference::tool_reference_text(
+                                blk.tool_name.as_deref(),
+                                blk.name.as_deref(),
+                                blk.id.as_deref(),
+                            ));
+                        }
                         other => {
                             return Err(format!("unsupported system[{idx}] block type '{other}'"));
                         }
@@ -382,7 +392,7 @@ fn convert_anthropic_blocks(
                 if !id.is_empty() && !name.is_empty() {
                     tool_names.insert(id.clone(), name.clone());
                 }
-                let arguments = blk.input.unwrap_or_else(|| Value::Object(Map::new()));
+                let arguments = history_arguments(&name, blk.input);
                 tool_calls.push(TemplateToolCall {
                     id,
                     kind: "function".to_string(),
@@ -422,6 +432,15 @@ fn convert_anthropic_blocks(
                     &crate::vision_input::vision_expand::escape_literal_media_placeholders(
                         &doc_text,
                     ),
+                );
+            }
+            "tool_reference" => {
+                saw_text_block = true;
+                crate::tool_reference::append_tool_reference(
+                    &mut text,
+                    blk.tool_name.as_deref(),
+                    blk.name.as_deref(),
+                    blk.id.as_deref(),
                 );
             }
             other => {

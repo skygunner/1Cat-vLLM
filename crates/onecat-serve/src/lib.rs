@@ -5,11 +5,13 @@
 pub mod anthropic;
 mod anthropic_stream;
 mod anthropic_types;
+pub mod audio_tower_worker;
 pub mod chat_template;
 mod chat_template_lists;
 mod chat_template_pycompat;
 mod chat_templates_builtin;
 mod chat_templates_deepseek;
+mod control_tokens;
 pub mod embeddings;
 mod glimmer_budget;
 pub mod grammar;
@@ -31,9 +33,17 @@ pub mod parsers;
 pub mod pd_api;
 pub mod pd_client;
 mod pd_wire_bin;
+mod port_reservation;
 mod progress_timeout;
+pub mod realtime;
+pub mod realtime_audio;
+mod realtime_locate;
+mod realtime_turn;
+mod realtime_types;
+mod realtime_video;
 pub mod responses;
 mod responses_stream;
+mod responses_tools;
 pub mod router;
 mod router_hash;
 pub mod router_pd;
@@ -45,6 +55,8 @@ pub mod status;
 pub mod telemetry;
 mod text_scan;
 pub mod thinking_budget;
+mod tool_history;
+mod tool_reference;
 pub mod vision_input;
 
 use std::sync::{Arc, OnceLock};
@@ -93,6 +105,7 @@ pub use crate::ops_middleware::ServeOpsConfig;
 pub use crate::otel::{
     ActiveRequestSpan, OtelConfig, OtelExporter, RequestSpanRecorder, TraceContext,
 };
+pub use crate::port_reservation::ReservedPort;
 pub use crate::router::RouterConfig;
 
 type CachedGrammarFactory = Result<(Arc<ParserFactory>, usize, bool), String>;
@@ -107,6 +120,7 @@ pub struct ServeState {
     pub metrics: Arc<ServeMetrics>,
     pub ops: Arc<OpsState>,
     pub vision_meta: VisionModelMetadata,
+    pub audio_tower: Option<audio_tower_worker::AudioTowerHandle>,
     pictures: Arc<vision_input::PictureCache>,
     pub http_client: reqwest::Client,
     pub created_unix: u64,
@@ -124,7 +138,7 @@ pub struct ServeState {
 pub type AppState = ServeState;
 
 impl ServeState {
-    pub fn new(engine: Arc<OnecatEngine>, served_name: String) -> Self {
+    pub fn new(engine: Arc<OnecatEngine>, served_name: String) -> anyhow::Result<Self> {
         Self::with_ops(engine, served_name, ServeOpsConfig::default())
     }
 
@@ -132,20 +146,57 @@ impl ServeState {
         engine: Arc<OnecatEngine>,
         served_name: String,
         ops_cfg: ServeOpsConfig,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         let model_cfg = engine.model_config();
         let family_str = model_cfg.family.as_str();
         let arch_hint =
             resolve_arch_family_hint(family_str, &model_cfg.architecture, &model_cfg.model_type);
         let cfg = engine.config();
-        let chat_renderer = Arc::new(ChatTemplateRenderer::from_model_paths(
-            &cfg.model_path,
-            &cfg.pack_dir,
-            arch_hint,
-            &served_name,
-        ));
+        let chat_renderer = Arc::new(
+            ChatTemplateRenderer::from_model_paths(
+                &cfg.model_path,
+                &cfg.pack_dir,
+                arch_hint,
+                &served_name,
+                &engine.added_tokens(),
+            )
+            .map_err(anyhow::Error::msg)?,
+        );
         let parser_family = ParserFamily::detect(arch_hint, &served_name);
         let vision_meta = VisionModelMetadata::from_model_dirs(&cfg.model_path, &cfg.pack_dir);
+        let audio_tower = match (
+            ops_cfg.audio_bridge.whisper_dir.clone(),
+            ops_cfg.audio_bridge.projector_dir.clone(),
+        ) {
+            (Some(w_dir), Some(p_dir)) => {
+                let dev_id = ops_cfg
+                    .audio_bridge
+                    .audio_device_id
+                    .unwrap_or_else(|| engine.plan().devices.last().copied().unwrap_or(0));
+                match audio_tower_worker::AudioTowerHandle::spawn(
+                    dev_id,
+                    w_dir.clone(),
+                    p_dir.clone(),
+                ) {
+                    Ok(handle) => {
+                        info!(
+                            device = dev_id,
+                            whisper_dir = %w_dir.display(),
+                            projector_dir = %p_dir.display(),
+                            text_hidden = handle.config().text_hidden,
+                            stack_factor = handle.config().stack_factor,
+                            "loaded native GPU AudioTower"
+                        );
+                        Some(handle)
+                    }
+                    Err(err) => {
+                        tracing::error!(device = dev_id, error = %err, "failed to load native GPU AudioTower");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
         let http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())
@@ -187,7 +238,7 @@ impl ServeState {
             request_timeout_secs = ops.config.request_timeout_secs,
             "initialized onecat-serve state"
         );
-        Self {
+        Ok(Self {
             engine,
             served_name,
             chat_renderer,
@@ -195,6 +246,7 @@ impl ServeState {
             metrics,
             ops,
             vision_meta,
+            audio_tower,
             pictures: Arc::default(),
             http_client,
             created_unix: unix_now(),
@@ -206,7 +258,7 @@ impl ServeState {
             eos_token_ids,
             grammar_factory: Arc::new(OnceLock::new()),
             qwen4_tool_factory: Arc::new(OnceLock::new()),
-        }
+        })
     }
 
     pub fn with_parser_family(mut self, parser_family: ParserFamily) -> Self {
@@ -295,6 +347,12 @@ pub fn build_router_from_state(state: ServeState) -> Router {
         .route("/v1/completions", post(completions_handler))
         .route("/v1/embeddings", post(embeddings_handler))
         .route("/v1/responses", post(responses_handler))
+        .route("/v1/realtime", get(realtime::realtime_ws_handler))
+        .route("/api-ws/v1/realtime", get(realtime::realtime_ws_handler))
+        .route(
+            "/v1/realtime/sessions",
+            post(realtime::realtime_sessions_handler),
+        )
         .route("/v1/messages", post(anthropic_messages_handler))
         .route(
             "/v1/messages/count_tokens",
@@ -326,30 +384,34 @@ pub fn build_router_from_state(state: ServeState) -> Router {
     apply_ops_layers(router, ops)
 }
 
-pub fn build_router_with_name(engine: Arc<OnecatEngine>, served_name: String) -> Router {
-    let state = ServeState::new(engine, served_name);
-    build_router_from_state(state)
+pub fn build_router_with_name(engine: Arc<OnecatEngine>, served_name: String) -> Result<Router> {
+    let state = ServeState::new(engine, served_name)?;
+    Ok(build_router_from_state(state))
 }
 
-pub fn build_router(engine: Arc<OnecatEngine>) -> Router {
+pub fn build_router(engine: Arc<OnecatEngine>) -> Result<Router> {
     let served_name = engine.served_name();
     build_router_with_name(engine, served_name)
 }
 
 /// Launches the HTTP/SSE API server using `engine.served_name()` and default ops settings.
 pub async fn serve(engine: Arc<OnecatEngine>, host: &str, port: u16) -> Result<()> {
-    serve_with_ops(engine, host, port, ServeOpsConfig::default()).await
+    serve_with_ops(
+        engine,
+        ReservedPort::bind(host, port)?,
+        ServeOpsConfig::default(),
+    )
+    .await
 }
 
 /// Launches the HTTP/SSE API server with explicit production ops settings.
 pub async fn serve_with_ops(
     engine: Arc<OnecatEngine>,
-    host: &str,
-    port: u16,
+    port: ReservedPort,
     ops_cfg: ServeOpsConfig,
 ) -> Result<()> {
     let served_name = engine.served_name();
-    serve_http_with_ops(engine, served_name, host, port, ops_cfg).await
+    serve_http_with_ops(engine, served_name, port, ops_cfg).await
 }
 
 /// Launches the HTTP/SSE API server with an explicit `served_name` and default ops settings.
@@ -359,23 +421,23 @@ pub async fn serve_http(
     host: &str,
     port: u16,
 ) -> Result<()> {
-    serve_http_with_ops(engine, served_name, host, port, ServeOpsConfig::default()).await
+    let port = ReservedPort::bind(host, port)?;
+    serve_http_with_ops(engine, served_name, port, ServeOpsConfig::default()).await
 }
 
 /// Launches the HTTP/SSE API server with explicit `served_name` and production ops middleware.
 pub async fn serve_http_with_ops(
     engine: Arc<OnecatEngine>,
     served_name: String,
-    host: &str,
-    port: u16,
+    port: ReservedPort,
     ops_cfg: ServeOpsConfig,
 ) -> Result<()> {
     pd_api::attach_pd_client_if_configured(&engine, &ops_cfg)?;
-    let state = ServeState::with_ops(engine, served_name.clone(), ops_cfg);
+    let state = ServeState::with_ops(engine, served_name.clone(), ops_cfg)?;
     let ops = Arc::clone(&state.ops);
     telemetry::spawn_tty_status(state.clone());
     let app = build_router_from_state(state);
-    let listener = TcpListener::bind((host, port)).await?;
+    let listener = port.listen()?;
     let addr = listener.local_addr()?;
     info!(%addr, model = %served_name, version = env!("CARGO_PKG_VERSION"), "1Cat-vLLM API server listening");
     println!(
@@ -581,11 +643,13 @@ async fn sleep_status_handler(State(state): State<ServeState>) -> Response {
 pub(crate) async fn models_handler(State(state): State<ServeState>) -> Json<ModelListResponse> {
     let max_model_len = state.engine.plan().max_context;
     let adapters = state.engine.list_lora_adapters();
-    let input_modalities = if state.engine.has_vision_tower() {
-        vec!["text", "image"]
-    } else {
-        vec!["text"]
-    };
+    let mut input_modalities = vec!["text"];
+    if state.engine.has_vision_tower() {
+        input_modalities.push("image");
+    }
+    if state.audio_tower.is_some() {
+        input_modalities.push("audio");
+    }
     let mut data = Vec::with_capacity(1 + adapters.len());
     data.push(ModelCard {
         id: state.served_name.clone(),

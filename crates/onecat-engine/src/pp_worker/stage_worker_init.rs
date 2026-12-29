@@ -16,10 +16,12 @@ use onecat_plan::{EngineConfig, ModelConfig, SM70ExecutionPlan};
 use onecat_weights::{LoadOptions, WeightArena};
 use tracing::{info, warn};
 
+use crate::engine::host_state_slab::HostStateSlab;
+
 use super::RankCacheEvictor;
 use super::adaptive_verify::{engram_pre_graph_key, verify_capture_shapes, verify_graph_key};
 use super::stage_worker::{PinnedI32Buf, StageRankInit, StageSamplerBufs};
-use super::wire::VERIFY_BATCH_BUCKETS;
+use super::wire::{StageReadyReport, VERIFY_BATCH_BUCKETS};
 
 /// Resolves a DSpark5 sidecar pack directory, accepting flat (`dir/rank0.1cw`) as well as
 /// nested `stage0/` (`dir/stage0/rank0.1cw`) and paired `dsv41_dspark/` layouts (#2016).
@@ -66,6 +68,15 @@ pub(super) fn locate_dspark_dir(pack_dir: &std::path::Path) -> Option<PathBuf> {
     dirs.into_iter().find_map(|d| resolve_dspark_candidate(&d))
 }
 
+/// Clears the abort flag of a stage's init for its next part. A rank that was quick to leave the
+/// last part must not take the flag back before the others have read it: they would go on with that
+/// part and wait in its barrier for ever.
+pub(super) fn reset_graph_abort(graph_abort: &AtomicBool, ranks: &Barrier) {
+    ranks.wait();
+    graph_abort.store(false, Ordering::Release);
+    ranks.wait();
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stage_rank_init(
     rank: usize,
@@ -80,7 +91,13 @@ pub(super) fn stage_rank_init(
     plan: &SM70ExecutionPlan,
     tp_barrier: &Barrier,
     graph_abort: &AtomicBool,
-) -> Result<(DeepseekV41Rank, GraphCache, StageSamplerBufs, StageRankInit)> {
+) -> Result<(
+    DeepseekV41Rank,
+    GraphCache,
+    StageSamplerBufs,
+    Option<HostStateSlab>,
+    StageRankInit,
+)> {
     let prep_res = (|| -> Result<(DeepseekV41Rank, onecat_weights::LoadTimings, onecat_ops::OnecatStream)> {
         sess.bind_thread()?;
         load_gemm_code(sess, sess.compute_stream())?;
@@ -90,6 +107,7 @@ pub(super) fn stage_rank_init(
             chunk_bytes: 16 * 1024 * 1024,
             repack_qpn2: config.repack_qpn2_on_load,
             strict_plan: config.strict_plan,
+            releasable: |_| false,
         };
         let _evictor = RankCacheEvictor::maybe_start(&config.pack_dir, rank, world_size);
         let arena = WeightArena::load_rank(
@@ -142,9 +160,30 @@ pub(super) fn stage_rank_init(
     let (mut runner, timings, stream) = prep_res?;
 
     let enable_dspark_cfg = config.mtp_steps > 0;
-    if let Some(dspark_dir) = dspark_dir
-        && runner.load_dspark(sess, tp_comm, dspark_dir, config.loader_threads)?
-    {
+    let dspark_loaded = if let Some(dspark_dir) = dspark_dir {
+        match runner.load_dspark(sess, tp_comm, dspark_dir, config.loader_threads) {
+            Ok(loaded) => Ok(loaded),
+            Err(e) => {
+                graph_abort.store(true, Ordering::Release);
+                if let Some(c) = tp_comm {
+                    let _ = onecat_ops::comm::abort(c);
+                }
+                Err(e)
+            }
+        }
+    } else {
+        Ok(false)
+    };
+    // Lockstep barrier across all local TP ranks AFTER every rank finishes `cudaHostAlloc` /
+    // `PinnedBuf` allocations inside `load_dspark` and BEFORE any rank launches an NVLink P2P
+    // spin-wait kernel during `capture_dspark_draft_graphs`.
+    tp_barrier.wait();
+    if graph_abort.load(Ordering::Acquire) {
+        return Err(dspark_loaded
+            .err()
+            .unwrap_or_else(|| anyhow::anyhow!("peer TP rank failed during DSpark5 load")));
+    }
+    if let (Some(dspark_dir), true) = (dspark_dir, dspark_loaded?) {
         let draft_buckets = runner.capture_dspark_draft_graphs(
             sess,
             tp_comm,
@@ -161,21 +200,40 @@ pub(super) fn stage_rank_init(
             );
         }
     }
+    tp_barrier.wait();
 
-    let graph_cache = GraphCache::new(sess)?;
-    let max_batch = plan
-        .graph_buckets
-        .iter()
-        .copied()
-        .max()
-        .unwrap_or(plan.max_concurrency)
-        .max(plan.max_concurrency)
-        .max(1);
-    let max_out_tokens = (max_batch * DSPARK_VERIFY_K).max(64);
-    let sampler_bufs = StageSamplerBufs {
-        d_out_tokens: sess.alloc_zeroed(max_out_tokens * 4, stream)?,
-        h_out_tokens: PinnedI32Buf::new_zeroed(max_out_tokens)?,
-    };
+    let sampler_res = (|| -> Result<(GraphCache, StageSamplerBufs)> {
+        let graph_cache = GraphCache::new(sess)?;
+        let max_batch = plan
+            .graph_buckets
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(plan.max_concurrency)
+            .max(plan.max_concurrency)
+            .max(1);
+        let max_out_tokens = (max_batch * DSPARK_VERIFY_K).max(64);
+        let sampler_bufs = StageSamplerBufs {
+            d_out_tokens: sess.alloc_zeroed(max_out_tokens * 4, stream)?,
+            h_out_tokens: PinnedI32Buf::new_zeroed(max_out_tokens)?,
+        };
+        Ok((graph_cache, sampler_bufs))
+    })();
+    if sampler_res.is_err() {
+        graph_abort.store(true, Ordering::Release);
+        if let Some(c) = tp_comm {
+            let _ = onecat_ops::comm::abort(c);
+        }
+    }
+    // Lockstep barrier AFTER `PinnedI32Buf::new_zeroed` (`cudaHostAlloc`) and BEFORE
+    // launching NVLink P2P spin-wait kernels in main stage graph capture.
+    tp_barrier.wait();
+    if graph_abort.load(Ordering::Acquire) {
+        return Err(sampler_res
+            .err()
+            .unwrap_or_else(|| anyhow::anyhow!("peer TP rank failed allocating sampler buffers")));
+    }
+    let (graph_cache, sampler_bufs) = sampler_res?;
 
     // Capture local stage decode CUDA Graphs in lockstep across local TP4 GPUs.
     let split_engram_li = runner.engram_split_layer_idx();
@@ -255,8 +313,7 @@ pub(super) fn stage_rank_init(
     let mut captured_verify_buckets = Vec::new();
     let mut captured_verify_shapes = Vec::new();
     if plan.enable_cudagraph && !is_pd_prefill && enable_dspark_cfg {
-        graph_abort.store(false, Ordering::Release);
-        tp_barrier.wait();
+        reset_graph_abort(graph_abort, tp_barrier);
         for &(vb, vk) in &verify_capture_shapes(config.spec_dynamic) {
             if vb > runner.max_batch_cap() {
                 continue;
@@ -347,6 +404,30 @@ pub(super) fn stage_rank_init(
         .is_disaggregated()
         .then(|| runner.pd_stage_kv_view());
 
+    // Synchronize all local TP ranks before and after startup L2 slab pre-pinning so no rank
+    // starts inference P2P spin-wait kernels while a peer is still inside `cudaHostAlloc`.
+    tp_barrier.wait();
+    if rank == 0 {
+        graph_abort.store(false, Ordering::Release);
+    }
+    tp_barrier.wait();
+    let state_slab_res =
+        HostStateSlab::alloc_prepinned(sess, rank, plan, model_cfg, &mut runner, stream);
+    if state_slab_res.is_err() {
+        graph_abort.store(true, Ordering::Release);
+        if let Some(c) = tp_comm {
+            let _ = onecat_ops::comm::abort(c);
+        }
+    }
+    tp_barrier.wait();
+    if graph_abort.load(Ordering::Acquire) {
+        return Err(state_slab_res.err().unwrap_or_else(|| {
+            anyhow::anyhow!("peer TP rank failed allocating PP L2 HostStateSlab")
+        }));
+    }
+    let state_slab = state_slab_res?;
+    let l2_state_slots = state_slab.as_ref().map_or(0, HostStateSlab::max_slots);
+
     let report = StageRankInit {
         rank,
         timings,
@@ -359,11 +440,62 @@ pub(super) fn stage_rank_init(
         usable_kv_blocks: runner.usable_kv_blocks(),
         usable_gdn_slots: runner.usable_gdn_slots(),
         num_prefix_slots: runner.num_gdn_prefix_slots(),
+        l2_state_slots,
         graph_max_kv_len: runner.graph_max_kv_len(),
         recv_ring_info,
         pd_kv_view,
     };
-    Ok((runner, graph_cache, sampler_bufs, report))
+    Ok((runner, graph_cache, sampler_bufs, state_slab, report))
+}
+
+/// Aggregates per-rank [`StageRankInit`] reports into a single stage-level [`StageReadyReport`].
+pub(super) fn build_stage_ready_report(
+    reports: &[StageRankInit],
+    max_concurrency: usize,
+    boot_s: f64,
+) -> StageReadyReport {
+    StageReadyReport {
+        usable_kv_blocks: reports
+            .iter()
+            .map(|r| r.usable_kv_blocks)
+            .min()
+            .unwrap_or(16),
+        usable_gdn_slots: reports
+            .iter()
+            .map(|r| r.usable_gdn_slots)
+            .min()
+            .unwrap_or(max_concurrency),
+        num_prefix_slots: reports
+            .iter()
+            .map(|r| r.num_prefix_slots)
+            .min()
+            .unwrap_or(0),
+        l2_state_slots: reports.iter().map(|r| r.l2_state_slots).min().unwrap_or(0),
+        graph_max_kv_len: reports
+            .iter()
+            .map(|r| r.graph_max_kv_len)
+            .min()
+            .unwrap_or(16384),
+        captured_buckets: reports[0].captured_buckets.clone(),
+        captured_verify_buckets: reports[0].captured_verify_buckets.clone(),
+        captured_verify_shapes: reports[0].captured_verify_shapes.clone(),
+        has_dspark: reports.iter().all(|r| r.has_dspark),
+        boot_s,
+        pread_h2d_s: reports
+            .iter()
+            .map(|r| r.timings.pread_h2d_s)
+            .fold(0.0, f64::max),
+        broadcast_s: reports
+            .iter()
+            .map(|r| r.timings.broadcast_s)
+            .fold(0.0, f64::max),
+        repack_s: reports
+            .iter()
+            .map(|r| r.timings.repack_s)
+            .fold(0.0, f64::max),
+        graph_s: reports.iter().map(|r| r.graph_s).fold(0.0, f64::max),
+        total_file_bytes: reports.iter().map(|r| r.timings.file_bytes_read).sum(),
+    }
 }
 
 #[cfg(test)]
@@ -401,5 +533,34 @@ mod tests {
 
         assert!(resolve_dspark_candidate(&base.join("missing")).is_none());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_rank_that_reads_the_abort_flag_late_still_sees_it() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Barrier};
+        use std::time::Duration;
+
+        let ranks = Arc::new(Barrier::new(2));
+        let failed = Arc::new(AtomicBool::new(true));
+        let seen = [0, 1].map(|rank| {
+            let (ranks, failed) = (Arc::clone(&ranks), Arc::clone(&failed));
+            std::thread::spawn(move || {
+                // The second rank is still on its way to the flag when the first one is done.
+                if rank == 1 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let seen = failed.load(Ordering::Acquire);
+                super::reset_graph_abort(&failed, &ranks);
+                seen
+            })
+        });
+        for rank in seen {
+            assert!(
+                rank.join().unwrap(),
+                "a rank missed the failure of the last part"
+            );
+        }
+        assert!(!failed.load(Ordering::Acquire));
     }
 }

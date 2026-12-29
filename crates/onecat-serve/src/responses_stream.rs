@@ -24,33 +24,13 @@ use crate::responses::responses_store::{
     global_responses_store,
 };
 use crate::responses::{ResponseUsage, ResponsesResponse, message_item};
+use crate::responses_tools::ToolNamespaces;
 
-enum ActiveResponseItem {
-    None,
-    Reasoning {
-        item_id: String,
-        output_index: usize,
-        text: String,
-    },
-    Message {
-        item_id: String,
-        output_index: usize,
-        text: String,
-    },
-    FunctionCall {
-        item_id: String,
-        call_id: String,
-        name: String,
-        output_index: usize,
-        arguments: String,
-    },
-}
+#[path = "responses_stream_state.rs"]
+mod state;
 
-pub(crate) enum PendingResponseTerminal {
-    Completed,
-    Incomplete(&'static str),
-    InvalidToolCall,
-}
+use self::state::ActiveResponseItem;
+pub(crate) use self::state::PendingResponseTerminal;
 
 /// Pure SSE state machine for `/v1/responses` (unit-testable without GPU).
 pub struct ResponsesStreamDriver {
@@ -71,6 +51,7 @@ pub struct ResponsesStreamDriver {
     output_tokens: usize,
     timings: Option<CompletionTimings>,
     strict_constraint: Option<StructuredConstraint>,
+    namespaces: ToolNamespaces,
     matched_stop: Option<String>,
     started: bool,
     finished: bool,
@@ -103,6 +84,7 @@ impl ResponsesStreamDriver {
             output_tokens: 0,
             timings: None,
             strict_constraint: None,
+            namespaces: ToolNamespaces::default(),
             matched_stop: None,
             started: false,
             finished: false,
@@ -122,6 +104,11 @@ impl ResponsesStreamDriver {
 
     pub fn with_strict_constraint(mut self, constraint: Option<StructuredConstraint>) -> Self {
         self.strict_constraint = constraint.filter(StructuredConstraint::is_strict);
+        self
+    }
+
+    pub(crate) fn with_tool_namespaces(mut self, namespaces: ToolNamespaces) -> Self {
+        self.namespaces = namespaces;
         self
     }
 
@@ -373,6 +360,7 @@ impl ResponsesStreamDriver {
         kind: &'static str,
         mut body: Value,
     ) {
+        self.namespaces.restore(&mut body);
         if let Some(map) = body.as_object_mut() {
             map.insert("type".to_string(), Value::String(kind.to_string()));
             map.insert("sequence_number".to_string(), json!(self.seq));
@@ -797,3 +785,7 @@ pub(crate) fn stream_responses_sse(
 #[cfg(test)]
 #[path = "responses_stream_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "responses_phase_tests.rs"]
+mod phase_tests;

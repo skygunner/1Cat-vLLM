@@ -478,6 +478,7 @@ impl InTwoParts for Pass<'_> {
                 sc,
                 input,
                 false,
+                false,
                 sh.inter_local,
                 rows,
                 ws_ptr,

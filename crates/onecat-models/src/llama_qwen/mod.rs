@@ -8,6 +8,7 @@
 //   - Zero runtime cudaMalloc: fixed device buffers for CUDA-Graph-capturable decode & verify
 
 mod forward;
+mod two_part;
 mod weights;
 
 use std::ffi::c_void;
@@ -23,14 +24,14 @@ use tracing::info;
 
 use crate::blocks::{
     LmHeadConfig, LmHeadWeight, NgramLookupDrafter, PagedKvArena, PoolingStrategy,
-    StepDeviceStaging, StepStagingConfig, UnifiedLmHead, VisionBridge, build_dummy_embed_step,
-    pool_and_normalize, read_fp16_hidden_f32, resolve_max_batch,
+    StepDeviceStaging, StepStagingConfig, TwoPartMetaBuf, UnifiedLmHead, VisionBridge,
+    build_dummy_embed_step, pool_and_normalize, read_fp16_hidden_f32, resolve_max_batch,
 };
 use crate::{
     GraphCaptureDims, ModelRunner, MtpRoundInput, MtpSyncInput, StepInput, VisionStepInput,
 };
 
-use self::weights::{LlamaQwenLayerWeights, resolve_llama_qwen_kv_blocks, resolve_weights};
+use self::weights::{LlamaQwenLayerWeights, resolve_llama_qwen_live_kv_blocks, resolve_weights};
 
 pub struct LlamaQwenRank {
     lora: crate::blocks::lora::LoraPool,
@@ -67,6 +68,7 @@ pub struct LlamaQwenRank {
     pub(super) cos_sin_cache: DeviceBuffer,
     pub(super) kv_arena: PagedKvArena,
     pub(super) step_io: StepDeviceStaging,
+    pub(super) two_part_meta: TwoPartMetaBuf,
     pub(super) lm_head: UnifiedLmHead,
     pub(super) ngram_drafter: Option<NgramLookupDrafter>,
     pub(super) vision_bridge: Option<VisionBridge>,
@@ -130,29 +132,8 @@ impl LlamaQwenRank {
             stream,
         )?;
 
-        // 3. Allocate shared PagedKvArena (1 reserved dummy block; clamped by actual loaded arena)
-        let vision_ws = VisionBridge::estimated_post_kv_workspace_bytes(&arena);
-        let total_kv_blocks = resolve_llama_qwen_kv_blocks(
-            plan,
-            arena.manifest.arena_bytes as usize,
-            (plan.vram.activation_workspace_bytes as usize).saturating_add(vision_ws),
-            num_layers,
-            block_size as usize,
-            local_kv_heads as usize,
-            head_dim as usize,
-        )?;
-        let kv_arena = PagedKvArena::alloc(
-            sess,
-            num_layers,
-            total_kv_blocks,
-            block_size as usize,
-            local_kv_heads as usize,
-            head_dim as usize,
-            plan.kv_codec,
-            stream,
-        )?;
-
-        // 4. Size step buffers + optional model-free N-gram lookup drafter
+        // 3. All-Fixed-First: allocate LM head, vision bridge, and all activation / workspace
+        //    buffers BEFORE measuring live VRAM for `PagedKvArena`.
         let max_batch = resolve_max_batch(plan);
         let ngram_k =
             if plan.accel.spec.policy == SpecAccelPolicy::NgramLookup && plan.accel.spec.active {
@@ -170,23 +151,6 @@ impl LlamaQwenRank {
         let max_logit_rows = max_batch.max(max_verify_tokens);
         let max_blocks_per_seq_cap = plan.max_context.div_ceil(plan.block_size) + 1;
         let graph_max_kv_len = plan.max_context.min(262_144) as i32;
-
-        let step_io = StepDeviceStaging::alloc(
-            sess,
-            &StepStagingConfig {
-                max_step_tokens,
-                max_batch,
-                max_pad_tokens: max_batch.max(max_verify_tokens),
-                max_blocks_per_seq_cap,
-                dummy_kv_block: kv_arena.dummy_block,
-                dummy_state_slot: 0,
-                has_slot_mapping: true,
-                has_state_slots: false,
-                has_token_to_seq: false,
-                has_mrope_positions: false,
-            },
-            stream,
-        )?;
 
         let lm_head = UnifiedLmHead::new(
             sess,
@@ -221,7 +185,6 @@ impl LlamaQwenRank {
         };
         let vision_bridge = VisionBridge::try_from_arena(sess, &arena, hidden_size, stream)?;
 
-        // 5. Allocate activation scratch & workspace
         let q_dim_local = (local_q_heads * head_dim) as usize;
         let kv_dim_local = (local_kv_heads * head_dim) as usize;
         let fused_cols = if resolved.needs_fused_proj {
@@ -267,7 +230,48 @@ impl LlamaQwenRank {
             .saturating_add(4 * 1024 * 1024)
             .max(64 * 1024 * 1024);
         let d_workspace = sess.alloc_buffer(workspace_bytes)?;
+        ops_mem::stream_sync(stream)?;
 
+        // 4. Size-KV-Last: measure live free VRAM and allocate shared `PagedKvArena` + `step_io`.
+        let total_kv_blocks = resolve_llama_qwen_live_kv_blocks(
+            sess,
+            &arena,
+            plan,
+            num_layers,
+            block_size as usize,
+            local_kv_heads as usize,
+            head_dim as usize,
+            max_batch,
+            max_step_tokens,
+            max_blocks_per_seq_cap,
+            ngram_k,
+        )?;
+        let kv_arena = PagedKvArena::alloc(
+            sess,
+            num_layers,
+            total_kv_blocks,
+            block_size as usize,
+            local_kv_heads as usize,
+            head_dim as usize,
+            plan.kv_codec,
+            stream,
+        )?;
+        let step_io = StepDeviceStaging::alloc(
+            sess,
+            &StepStagingConfig {
+                max_step_tokens,
+                max_batch,
+                max_pad_tokens: max_batch.max(max_verify_tokens),
+                max_blocks_per_seq_cap,
+                dummy_kv_block: kv_arena.dummy_block,
+                dummy_state_slot: 0,
+                has_slot_mapping: true,
+                has_state_slots: false,
+                has_token_to_seq: false,
+                has_mrope_positions: false,
+            },
+            stream,
+        )?;
         ops_mem::stream_sync(stream)?;
 
         info!(
@@ -293,6 +297,7 @@ impl LlamaQwenRank {
             model_cfg.mrope_interleaved,
         );
 
+        let two_part_meta = TwoPartMetaBuf::alloc(sess, max_batch, stream)?;
         Ok(Self {
             lora: Default::default(),
             _arena: arena,
@@ -319,6 +324,7 @@ impl LlamaQwenRank {
             cos_sin_cache,
             kv_arena,
             step_io,
+            two_part_meta,
             lm_head,
             ngram_drafter,
             vision_bridge,
@@ -391,6 +397,7 @@ impl ModelRunner for LlamaQwenRank {
         if !input.is_pure_decode && !input.vision_inputs.is_empty() {
             self.pending_vision.extend_from_slice(&input.vision_inputs);
         }
+        self.two_part_meta.stage_step(input);
         self.step_io.upload_step(input, |s| s, stream)
     }
 
@@ -402,6 +409,7 @@ impl ModelRunner for LlamaQwenRank {
     ) -> Result<GraphCaptureDims> {
         self.lora.clear();
         self.pending_vision.clear();
+        self.two_part_meta.clear();
         self.step_io.prepare_decode_graph_capture(
             bucket_size,
             self.kv_arena.dummy_block,
@@ -422,6 +430,7 @@ impl ModelRunner for LlamaQwenRank {
         self.lora.clear();
         debug_assert!(input.is_pure_decode);
         self.pending_vision.clear();
+        self.two_part_meta.clear();
         self.step_io.prepare_decode_graph_replay(
             input,
             bucket_size,
@@ -487,6 +496,12 @@ impl ModelRunner for LlamaQwenRank {
     #[inline]
     fn has_vision_tower(&self) -> bool {
         self.vision_bridge.is_some()
+    }
+
+    fn vision_workspace_retained_bytes(&self) -> usize {
+        self.vision_bridge
+            .as_ref()
+            .map_or(0, VisionBridge::workspace_retained_bytes)
     }
 
     #[inline]

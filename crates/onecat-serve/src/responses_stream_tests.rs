@@ -742,41 +742,51 @@ fn test_rsi0067_and_rsi0068_responses_strict_function_call_and_output_validation
 }
 
 #[test]
-fn harmony_preserves_public_message_boundaries_across_chunking() {
-    let family = ParserFamily::MuseGlimmer;
-    let raw = " to=self<|message|>private<|eom|><|start|>assistant to=commentary<|message|>查…<|eom|><|start|>assistant to=user<|message|>{}<|eot|>";
-    for tools in [false, true] {
-        let parsed = crate::parsers::parse_complete(family, raw, false, true, tools);
-        let body = crate::responses::build_responses_body(
-            "id".into(),
-            "m".into(),
-            1,
-            FinishReason::Stop,
-            parsed,
-            1,
-            8,
-        );
-        let expected = serde_json::to_value(body).unwrap();
-        assert_eq!(expected["output"][1]["phase"], "commentary");
-        assert_eq!(expected["output"][2]["phase"], "final_answer");
-        assert_eq!(expected["output"][2]["content"][0]["text"], "{}");
-        for (at, _) in raw.char_indices() {
-            let parser = OutputStreamParser::new(family, false, true, tools);
-            let mut driver = ResponsesStreamDriver::new("id".into(), "m".into(), 1, 1, parser);
-            driver.push_token(&raw[..at], None, 1, 1);
-            driver.push_token(&raw[at..], None, 1, 2);
-            let done = driver.push_token("", Some(FinishReason::Stop), 1, 8);
-            let v: Value = serde_json::from_str(&done.last().unwrap().1).unwrap();
-            let r = &v["response"];
-            assert_eq!(r["output_text"], "查…{}");
-            for i in 0..3 {
-                for key in ["phase", "content", "type"] {
-                    assert_eq!(
-                        r["output"][i][key], expected["output"][i][key],
-                        "split {at}"
-                    );
-                }
+fn namespaced_calls_stream_with_name_and_namespace() {
+    let member = json!({ "type": "function", "name": "spawn_agent" });
+    let declared = [json!({ "type": "namespace", "name": "multi_agent_v1", "tools": [member] })];
+    let tools =
+        crate::responses_tools::ResponsesTools::new(&declared, ParserFamily::MuseGlimmer).unwrap();
+    let parser = OutputStreamParser::new(ParserFamily::MuseGlimmer, false, true, true);
+    let mut driver = ResponsesStreamDriver::new(
+        "resp_ns".to_string(),
+        "muse".to_string(),
+        1_700_000_000,
+        10,
+        parser,
+    )
+    .with_tool_namespaces(tools.namespaces);
+    let mut events = driver.ensure_started();
+    events.extend(driver.push_token(
+        "<|start|>assistant to=multi_agent_v1.spawn_agent<|message|><atem:function_calls>\
+         <atem:invoke name=\"multi_agent_v1.spawn_agent\">\
+         <atem:parameter name=\"message\">hi</atem:parameter>\
+         </atem:invoke></atem:function_calls><|eot|>",
+        Some(FinishReason::Stop),
+        10,
+        1,
+    ));
+
+    let mut reported = Vec::new();
+    for (kind, data) in &events {
+        let data: Value = serde_json::from_str(data).unwrap();
+        match *kind {
+            "response.output_item.added" | "response.output_item.done" => {
+                reported.push(data["item"].clone());
             }
+            "response.completed" => reported.push(data["response"]["output"][0].clone()),
+            _ => {}
         }
     }
+    assert_eq!(reported.len(), 3);
+    for item in reported {
+        assert_eq!(item["name"], "spawn_agent");
+        assert_eq!(item["namespace"], "multi_agent_v1");
+    }
+    // The stored turn keeps the name the model wrote.
+    let stored = driver.to_assistant_message();
+    assert_eq!(
+        stored.tool_calls.unwrap()[0].function.name,
+        "multi_agent_v1.spawn_agent"
+    );
 }

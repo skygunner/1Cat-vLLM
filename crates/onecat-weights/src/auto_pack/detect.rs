@@ -15,6 +15,7 @@ use crate::pack_dsv41::{
     DsparkPackOptions, Dsv41PackOptions, pack_deepseek_v41_dspark, pack_deepseek_v41_stage,
 };
 use crate::pack_gemma4::{Gemma4PackOptions, pack_gemma4_to_onecw};
+use crate::pack_glm_loop::{GlmLoopPackOptions, pack_glm_loop_stage};
 use crate::pack_inkling2::{Inkling2PackOptions, pack_inkling2_to_onecw};
 use crate::pack_mistral5::{Mistral5PackOptions, is_mistral5_params_json, pack_mistral5_to_onecw};
 use crate::pack_muse_glimmer::{MuseGlimmerPackOptions, pack_muse_glimmer_to_onecw};
@@ -132,19 +133,29 @@ pub(super) fn build_hf_spec(
     )
     .ok_or_else(|| anyhow::anyhow!("could not locate final norm.weight in safetensors"))?;
 
-    let lm_head_key = resolve_key(
-        src,
-        &[
-            "lm_head.weight".to_string(),
-            format!("{prefix}.lm_head.weight"),
-            "model.lm_head.weight".to_string(),
-        ],
-    );
+    // A compressed-tensors NVFP4 head may only have `.weight_packed`; prefer it when present so
+    // downstream format detection and row slicing use the same source tensor.
+    let lm_head_key = [
+        "lm_head".to_string(),
+        format!("{prefix}.lm_head"),
+        "model.lm_head".to_string(),
+    ]
+    .into_iter()
+    .find_map(|module| {
+        let packed = format!("{module}.weight_packed");
+        if src.meta(&packed).is_some() {
+            return Some(packed);
+        }
+        let weight = format!("{module}.weight");
+        src.meta(&weight).is_some().then_some(weight)
+    });
     let lm_head_sharded = match (&lm_head_key, tie_word_embeddings) {
         (Some(k), false) if tp_size > 1 => src
             .meta(k)
             .is_some_and(|m| m.shape.len() == 2 && m.shape[0] % tp_size == 0),
-        (None, false) => bail!("lm_head.weight not found and tie_word_embeddings=false"),
+        (None, false) => {
+            bail!("lm_head weight (or weight_packed) not found and tie_word_embeddings=false")
+        }
         _ => false,
     };
 
@@ -328,6 +339,18 @@ pub(super) fn dispatch_specialized_family(
             ..DsparkPackOptions::default()
         };
         return Ok(Some(pack_deepseek_v41_dspark(cfg_dir, out_dir, &ds_opts)?));
+    }
+    if arch.contains("glm_loop") || arch.contains("glmloop") || mt.contains("glm_loop") {
+        let glm_opts = GlmLoopPackOptions {
+            tp_size: opts.tp_size,
+            pp_size: opts.pp_size,
+            pp_stage: opts.pp_stage,
+            layer_split: opts.layer_split.clone(),
+            dflash2_dir: opts.dflash2_dir.clone(),
+            dedup_replicated: opts.dedup_replicated,
+            ..GlmLoopPackOptions::default()
+        };
+        return Ok(Some(pack_glm_loop_stage(cfg_dir, out_dir, &glm_opts)?));
     }
     if arch.contains("deepseek") || mt.contains("deepseek") {
         let v41_opts = Dsv41PackOptions {

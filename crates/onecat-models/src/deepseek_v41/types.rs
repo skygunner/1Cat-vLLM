@@ -2,19 +2,20 @@
 // Copyright (c) 2025-2026 1CatAI and contributors
 // 1Cat-vLLM 2.0.0 — DeepSeek-V4.1 constants, layer schedule, weight descriptors, and FP8 QPN8 helpers.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::Result;
+use onecat_ops::linear as ops_linear;
 use onecat_ops::mem as ops_mem;
 use onecat_ops::moe as ops_moe;
 use onecat_ops::{
-    Comm, DeviceBuffer, DeviceMutPtr, DevicePtr, Event, OnecatQuantLayout, OnecatStream, PinnedBuf,
-    Session,
+    Comm, DeviceBuffer, DeviceMutPtr, DevicePtr, Event, OnecatGemmFp16Desc, OnecatQuantLayout,
+    OnecatStream, PinnedBuf, Session,
 };
 use onecat_weights::WeightArena;
 
 use crate::LinearWeight;
-use crate::blocks::BucketedGraphRunner;
+use crate::blocks::{BucketedGraphRunner, SlotClaim, SlotRing};
 
 use super::engram::EngramGpuWeights;
 
@@ -309,6 +310,58 @@ pub(super) fn is_qpn8_direct(w: &LinearWeight, m: i32) -> bool {
         )
 }
 
+/// Returns `true` when `w` is an FP8-QPN8 weight guaranteed to take the prefill cuBLASLt(NN)
+/// path (`use_lt_nn`, zero `cublasHandle_t` use) inside `ws_bytes`, allowing safe `shared_stream`
+/// overlap with non-cuBLAS routed MXFP4 MoE once the router GEMM has completed.
+#[inline]
+pub(super) fn is_qpn8_prefill(w: &LinearWeight, ws_bytes: usize) -> bool {
+    let LinearWeight::Fp8 {
+        codes,
+        layout: OnecatQuantLayout::ONECAT_LAYOUT_FP8_QPN8,
+        n,
+        k,
+        block_n,
+        block_k,
+        ..
+    } = *w
+    else {
+        return false;
+    };
+    let per_ch = block_n == 1 && block_k >= k;
+    let blk_ok = (block_n % 32) == 0 && (block_k % 16) == 0;
+    let ws_ok = k > 0 && ws_bytes >= (k as usize) * 64;
+    (codes.as_u64() & 15) == 0 && (n % 32) == 0 && (k % 16) == 0 && (per_ch || blk_ok) && ws_ok
+}
+
+/// Executes the FP16->FP32 MoE router projection (`[m, k] @ [n, k]^T -> [m, n]` FP32).
+#[inline]
+pub(super) fn router_gemm_fp16(
+    sess: &Session,
+    input: DevicePtr,
+    weight: DevicePtr,
+    logits_out: DeviceMutPtr,
+    (m, n, k): (i32, i32, i32),
+    stream: OnecatStream,
+) -> Result<()> {
+    ops_linear::gemm_fp16(
+        sess,
+        &OnecatGemmFp16Desc {
+            a: input.as_ptr(),
+            b: weight.as_ptr(),
+            bias: std::ptr::null(),
+            c: logits_out.as_mut_ptr(),
+            m,
+            n,
+            k,
+            alpha: 1.0,
+            beta: 0.0,
+            out_fp32: true,
+            accumulate_fp32: true,
+        },
+        stream,
+    )
+}
+
 /// Executes a `LinearWeight`, always forwarding the caller's scratch workspace so SOTA
 /// FP8-QPN8 K16-packed (`M = 9..40`) and tiled Split-K HMMA884 (`M = 41..256`) kernels
 /// run at full speed before falling back to workspace-chunked cuBLAS on prefill (`M > 256`).
@@ -434,36 +487,95 @@ pub(super) struct DsparkLayer {
     pub(super) moe: MoeWeights,
 }
 
-pub(super) struct DraftD2hSlot {
-    pub(super) ev_d2h_done: Event,
-    pub(super) h_buf: PinnedBuf<i32>,
-    pub(super) h_vtoks: PinnedBuf<i32>,
+pub(crate) struct DraftD2hSlot {
+    pub(crate) ev_d2h_done: Event,
+    pub(crate) h_buf: PinnedBuf<i32>,
+    pub(crate) h_vtoks: PinnedBuf<i32>,
 }
 
-pub(super) struct DraftD2hRing {
-    pub(super) slots: [Mutex<DraftD2hSlot>; PP_RING_SLOTS],
+/// The destinations of the draft rounds whose drafts are not read yet. Such rounds carry different
+/// sequences, so a drafter holds one slot per sequence it can serve.
+pub(crate) type DraftD2hRing = SlotRing<DraftD2hSlot>;
+
+impl DraftD2hRing {
+    pub(crate) fn alloc(
+        sess: &Session,
+        slots: usize,
+        max_drafts: usize,
+        max_vtoks: usize,
+    ) -> Result<Arc<Self>> {
+        let slots = (0..slots)
+            .map(|_| {
+                Ok(DraftD2hSlot {
+                    ev_d2h_done: Event::new(sess, false)?,
+                    h_buf: PinnedBuf::filled(max_drafts, 0i32)?,
+                    h_vtoks: PinnedBuf::filled(max_vtoks, 0i32)?,
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self::new(slots))
+    }
 }
 
 /// Async rank-0 handle returned by `dspark_enqueue_draft_5` / `dspark_enqueue_draft_5_gpu_greedy`
-/// so Stage 3's reply thread waits for `copy_stream` D2H while Rank 0 immediately submits the
-/// next micro-batch onto `compute_stream`.
+/// and `GlmLoopRank::dflash2_commit_ctx_and_enqueue_draft` so Stage 3's reply thread waits for
+/// `copy_stream` D2H while Rank 0 immediately submits the next micro-batch onto `compute_stream`.
 pub struct DsparkDraftTicket {
-    pub(super) slot: usize,
-    pub(super) actual_b: usize,
-    pub(super) eff_steps: usize,
-    pub(super) vtoks_len: usize,
-    pub(super) ring: Arc<DraftD2hRing>,
+    /// The ring slot the round's copy writes, this ticket's until it is dropped.
+    pub(crate) slot: SlotClaim<DraftD2hSlot>,
+    pub(crate) actual_b: usize,
+    pub(crate) eff_steps: usize,
+    pub(crate) vtoks_len: usize,
 }
 
 impl DsparkDraftTicket {
+    /// Queues non-blocking `copy_stream` D2H of `[actual_b * eff_steps]` draft IDs into a free slot
+    /// of `ring` and returns a live `DsparkDraftTicket` (zero host `stream_sync`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enqueue_draft_d2h(
+        ring: &Arc<DraftD2hRing>,
+        d_draft_out: &DeviceBuffer,
+        ev_compute: &Event,
+        ev_prev_d2h: &Event,
+        actual_b: usize,
+        eff_steps: usize,
+        compute_stream: OnecatStream,
+        copy_stream: OnecatStream,
+    ) -> Result<Self> {
+        let slot = ring.claim()?;
+        let out_n = actual_b * eff_steps;
+        let use_copy = !copy_stream.is_null() && copy_stream != compute_stream;
+        let d2h_stream = if use_copy {
+            ev_compute.record(compute_stream)?;
+            copy_stream
+        } else {
+            compute_stream
+        };
+        {
+            let mut guard = slot.lock()?;
+            if use_copy {
+                ops_mem::stream_wait_event(d2h_stream, ev_compute)?;
+            }
+            if out_n > 0 {
+                let copy_n = out_n.min(guard.h_buf.len());
+                d_draft_out.copy_to_host_slice(&mut guard.h_buf[..copy_n], d2h_stream)?;
+            }
+            guard.ev_d2h_done.record(d2h_stream)?;
+            ev_prev_d2h.record(d2h_stream)?;
+        }
+        Ok(Self {
+            slot,
+            actual_b,
+            eff_steps,
+            vtoks_len: 0,
+        })
+    }
     /// Blocks until the queued `copy_stream` D2H completes and returns `(vtoks, [actual_b * 5] drafts)`.
     pub fn finish_with_vtoks(self) -> Result<(Vec<i32>, Vec<i32>)> {
         if self.actual_b == 0 || self.eff_steps == 0 {
             return Ok((Vec::new(), Vec::new()));
         }
-        let guard = self.ring.slots[self.slot & 1]
-            .lock()
-            .map_err(|_| anyhow::anyhow!("DsparkDraftTicket slot mutex poisoned"))?;
+        let guard = self.slot.lock()?;
         guard.ev_d2h_done.sync()?;
         let vtoks = if self.vtoks_len > 0 {
             guard.h_vtoks[..self.vtoks_len].to_vec()
@@ -517,11 +629,10 @@ pub(super) struct DsparkDrafter {
     /// Coalesced 832B pinned host staging buffer uploaded in one H2D transfer per draft step.
     pub(super) h_draft_meta: PinnedBuf<i32>,
     pub(super) draft_d2h_ring: Arc<DraftD2hRing>,
-    pub(super) ev_verify_done: [Event; PP_RING_SLOTS],
-    pub(super) ev_draft_compute: [Event; PP_RING_SLOTS],
+    pub(super) ev_verify_done: Event,
+    pub(super) ev_draft_compute: Event,
     pub(super) ev_prev_vtoks_d2h: Event,
     pub(super) ev_prev_draft_d2h: Event,
-    pub(super) next_draft_slot: usize,
     pub(super) has_prev_vtoks_d2h: bool,
     pub(super) has_prev_draft_d2h: bool,
     pub(super) draft_runner: BucketedGraphRunner,

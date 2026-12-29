@@ -506,6 +506,7 @@ static void test_active_tiered_lifecycle(OnecatStream stream, const char* name,
                           cudaMemcpyHostToDevice));
     drain_default_stream();
     CHECK_OC(onecat_tiered_kv_init_directory(&layer, kHotCap, stream));
+    bool failed = false;
     for (int count : {9, 256, 257}) {
       OnecatTieredKvWriteDesc wd{d_vslots, d_pslots, count};
       CHECK_OC(onecat_tiered_kv_prepare_writes(&layer, &wd, stream));
@@ -513,8 +514,9 @@ static void test_active_tiered_lifecycle(OnecatStream stream, const char* name,
       int32_t got[3];
       CHECK_CUDA(cudaMemcpy(got, d_pslots, sizeof(got), cudaMemcpyDeviceToHost));
       if (got[0] != kHotCap * kBlockSize || got[1] != slots[1] || got[2] != -1) {
-        std::fprintf(stderr, "FAIL: lane write overflow with %d slots\n", count);
-        std::exit(1);
+        std::fprintf(stderr, "FAIL: %d slots mapped to %d, %d, %d (expected %d, %d, -1)\n",
+                     count, got[0], got[1], got[2], kHotCap * kBlockSize, slots[1]);
+        failed = true;
       }
     }
     // The last write still pins the only lane page. Both read paths must use dummy.
@@ -524,11 +526,13 @@ static void test_active_tiered_lifecycle(OnecatStream stream, const char* name,
       CHECK_CUDA(cudaDeviceSynchronize());
       CHECK_CUDA(cudaMemcpy(h_dst_bt, d_dst_bt, sizeof(h_dst_bt), cudaMemcpyDeviceToHost));
       if (h_dst_bt[0] != kHotCap) {
-        std::fprintf(stderr, "FAIL: lane read crossed into Main with topk=%d\n", topk);
-        std::exit(1);
+        std::fprintf(stderr, "FAIL: topk=%d mapped to page %d (expected %d)\n",
+                     topk, h_dst_bt[0], kHotCap);
+        failed = true;
       }
     }
     CHECK_CUDA(cudaFree(d_split));
+    if (failed) std::exit(1);
   }
 
   cudaFree(d_inv);

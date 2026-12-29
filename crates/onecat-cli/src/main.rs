@@ -18,7 +18,7 @@ mod video;
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use onecat_engine::OnecatEngine;
 use onecat_ops::probe_all_devices;
@@ -107,15 +107,28 @@ async fn main() -> Result<()> {
             end_layer,
             tp,
             keep_non_layer_from,
-        } => run_rebalance_pp(RebalanceStageRequest {
-            sources,
-            out_dir: out,
-            pp_stage,
-            start_layer,
-            end_layer,
-            tp_size: tp,
-            keep_non_layer_from: (keep_non_layer_from >= 0).then_some(keep_non_layer_from as usize),
-        }),
+            shard_embed_tokens,
+            shard_dflash2_fc,
+            shard_dflash2_conv,
+        } => {
+            let resolved_keep = onecat_weights::resolve_rebalance_keep_non_layer_from(
+                &sources,
+                pp_stage,
+                keep_non_layer_from,
+            )?;
+            run_rebalance_pp(RebalanceStageRequest {
+                sources,
+                out_dir: out,
+                pp_stage,
+                start_layer,
+                end_layer,
+                tp_size: tp,
+                keep_non_layer_from: resolved_keep,
+                shard_embed_tokens,
+                shard_dflash2_fc,
+                shard_dflash2_conv,
+            })
+        }
         Commands::AuditPtx {
             artifact,
             strict,
@@ -429,6 +442,7 @@ async fn main() -> Result<()> {
             allowed_local_media_path,
             allow_private_media_urls,
             cors_allow_origin,
+            audio,
             max_body_mb,
             max_queue_depth,
             request_timeout_s,
@@ -437,6 +451,11 @@ async fn main() -> Result<()> {
             pd_min_prompt,
             scheduler,
         } => {
+            // Stage 0 serves HTTP. It takes the port before any weight is read, so that a port
+            // in use ends the start at once and not after the load.
+            let reserved_port = (pp_stage == 0)
+                .then(|| onecat_serve::ReservedPort::bind(&host, port))
+                .transpose()?;
             let sched_policy = scheduler.into_policy_config_with_hicache(hicache_gb)?;
             let hicache_gb = hicache_gb.unwrap_or(0.0);
             let default_chat_template_kwargs = default_chat_template_kwargs
@@ -577,7 +596,8 @@ async fn main() -> Result<()> {
                 request_timeout_secs: request_timeout_s.max(1),
                 otel_endpoint: resolved_otel_endpoint,
                 default_max_tokens: default_max_tokens.filter(|&n| n > 0),
-                default_thinking_budget: default_thinking_budget.filter(|&n| n > 0),
+                default_thinking_budget: (default_thinking_budget > 0)
+                    .then_some(default_thinking_budget),
                 default_greedy,
                 force_include_usage,
                 default_chat_template_kwargs,
@@ -585,9 +605,11 @@ async fn main() -> Result<()> {
                 media_policy,
                 pd_prefill_peers: pd_prefill,
                 pd_min_prompt_tokens: pd_min_prompt,
+                audio_bridge: audio.into_bridge_config(),
                 ..onecat_serve::ServeOpsConfig::default()
             };
-            onecat_serve::serve_with_ops(engine, &host, port, ops_cfg).await
+            let reserved_port = reserved_port.context("only stage 0 serves HTTP")?;
+            onecat_serve::serve_with_ops(engine, reserved_port, ops_cfg).await
         }
         Commands::Router {
             workers,
