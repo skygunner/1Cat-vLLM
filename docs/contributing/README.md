@@ -9,8 +9,8 @@ Welcome to **1CatRT V2** (`1CatAI/1CatRT`). All active development targets the p
 - `csrc/core/include/onecat/` — Pure C99 public C ABI headers (`<= 800 LOC`, zero CUDA/C++/STL/Torch headers).
 - `csrc/core/runtime/` — L0 CUDA runtime (`DeviceSession`, `VramPool`, `PinnedRing`, `GraphCache`, `abi_layout.cpp`).
 - `csrc/core/comm/` — L1 NVLink 1-RTT LL / DirectPush / P2P-LL communicators and dynamic-`dlopen` IB NCCL.
-- `csrc/{core,sm70,sm86}/kernels/<family>/` — L2 shared and architecture-specific kernels strictly partitioned across 8 capability families (`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision`; `<= 1,500 LOC/file`, `max_lmem == 0B`).
-- `csrc/core/tests/` and `csrc/{sm70,sm86}/tests/` — CTest ABI layout and device suites.
+- `csrc/{core,sm70,sm75,sm80,sm86}/kernels/<family>/` — L2 shared and architecture-specific kernels strictly partitioned across 8 capability families (`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision`; `<= 1,500 LOC/file`, `max_lmem == 0B`).
+- `csrc/core/tests/` and `csrc/{sm70,sm75,sm80,sm86}/tests/` — CTest ABI layout and device suites.
 - `crates/` — 10-crate Rust 2024 workspace (`onecat-sys` → `onecat-ops` → `onecat-{plan,kv,weights,vision,models}` → `onecat-engine` → `onecat-{serve,cli}`).
 - `tools/v2/` — Hygiene gate (`check_v2_hygiene.sh`), release bundler (`package_release.sh`), and optional remote SSH build helper (`remote_build_sm70.sh`).
 - `docker/Dockerfile.v2` — Lean multi-stage CUDA 12.8 builder & runtime container.

@@ -1,6 +1,6 @@
 # 1CatRT V2 代码库导航、算子与模型开发规范及演进规划
 
-> 本文以 `1CatRT 2.1.0` 为基线。Rust 2024 引擎与 SM70、SM86 CUDA C++20 后端采用 ABI `20400`。
+> 本文以 `1CatRT 2.1.0` 为基线。Rust 2024 引擎与 SM70、SM75、SM80、SM86 CUDA C++20 后端采用 ABI `20401`。
 > **精简规则宪章（CI 强约束）**：[`docs/contributing/1cat-v2-architecture.md`](../contributing/1cat-v2-architecture.md)。
 > **历史 V1 归档**：旧版 PyTorch/Python 实现只读保留于 `release/v1.6` 分支与 `v1.6.1` Tag，严禁向 V2 主干回流任何 `.py` / `libtorch` 依赖。
 
@@ -39,9 +39,9 @@ flowchart TD
     L4["L4: onecat-engine<br/>Pure-Phase Continuous Batching · Async Overlap · PP4xTP4 · AdaptiveSpec"]
     L3A["L3: onecat-models<br/>blocks/* 共享积木 + 模型家族 (零 unsafe, <=800 LOC)"]
     L3B["L3: onecat-plan / onecat-weights / onecat-kv / onecat-vision<br/>SM70ExecutionPlan · 纯 Rust .1cw Packer · RadixCache · SM70 ViT"]
-    L25["L2.5: onecat-ops -> onecat-sys<br/>类型安全包装器 -> 唯一 extern C FFI (420 个声明, ABI 20400 布局校验)"]
+    L25["L2.5: onecat-ops -> onecat-sys<br/>类型安全包装器 -> 唯一 extern C FFI (ABI 20401 布局校验)"]
     ABI["Pure C ABI: csrc/core/include/onecat/*.h (<=800 LOC, 零 CUDA/Torch 头文件)"]
-    L2["L2: csrc/{core,sm70,sm86}/kernels/{common,gemm,attention,moe,norm_quant,ssm,spec_decode,vision}<br/>max_lmem == 0B, <=1500 LOC"]
+    L2["L2: csrc/{core,sm70,sm75,sm80,sm86}/kernels/{common,gemm,attention,moe,norm_quant,ssm,spec_decode,vision}<br/>max_lmem == 0B, <=1500 LOC"]
     L1["L1: csrc/core/comm/{nvlink_*, nccl_comm}<br/>1-RTT LL AllReduce · DirectPush · P2P-LL Top1x · IB NCCL"]
     L0["L0: csrc/core/runtime/*<br/>DeviceSession · VramPool · PinnedRing · GraphCache · Abort · Trace"]
 
@@ -68,14 +68,14 @@ flowchart TD
 | `csrc/core/include/onecat/` | **C ABI** | 唯一对外纯 C 契约：`types.h`, `runtime.h`, `comm.h`, `trace.h`, `ops.h` 及按能力拆分的 `ops_{gemm,attention,moe,norm_quant,ssm,spec_decode,vision}.h` | 100% 纯 C99（零 CUDA/C++/STL/Torch 头文件）；每文件 `<= 800 LOC`；**禁止模型名/形状前缀** |
 | `csrc/core/runtime/` | **L0** | `device_session.cpp`, `vram_pool.cpp`, `pinned_ring.cpp`, `graph_cache.cpp`, `abort_coordinator.cpp`, `cuda_trace.cpp`, `error.cpp`, `abi_layout.cpp` | 管理 CUDA 上下文、显存池、Pinned Ring、CUDA Graph 缓存与 159 个 ABI struct 布局表 |
 | `csrc/core/comm/` | **L1** | `nvlink_allreduce.cu`, `nvlink_direct_push.cu`, `nvlink_fused_norm.cu`, `nvlink_p2p_ll.cu`, `nvlink_comm_init.cu`, `nccl_comm.cpp` | 节点内 4×V100 NVLink 1-RTT LL 通信、DirectPush 融合 AllReduce+RMSNorm、跨节点 IB NCCL |
-| `csrc/{core,sm70,sm86}/kernels/<family>/` | **L2** | 严格限定 **8 个能力族目录**：`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision` | 每文件 `<= 1,500 LOC`；零 `getenv()`；按目标架构 AOT 编译；`max_lmem == 0B` |
+| `csrc/{core,sm70,sm75,sm80,sm86}/kernels/<family>/` | **L2** | 严格限定 **8 个能力族目录**：`common`, `gemm`, `attention`, `moe`, `norm_quant`, `ssm`, `spec_decode`, `vision` | 每文件 `<= 1,500 LOC`；零 `getenv()`；按目标架构 AOT 编译；`max_lmem == 0B` |
 | `csrc/core/tests/`、`csrc/sm70/tests/`、`csrc/sm86/tests/` | **L0 CI** | CTest 用例包括 `test_abi_layout`, `test_runtime_comm`, `test_gemm_moe_norm`, `test_attn_ssm_spec`, `test_qwen4_v41_inkling`, `test_vision`, `test_wna16`, `test_gguf` | 新增算子必须进入对应能力族 CTest，并在 `test_abi_layout.cu` 注册新描述符 |
 
 ### 2.2 Rust 2024 工作空间导航（`crates/`，共 10 个 Crate）
 
 | Crate | 层级 | 核心职责与关键模块 | 修改边界（什么该放这里 / 什么不该） |
 |---|---|---|---|
-| `onecat-sys` | **L2.5** | 唯一允许 `extern "C"` 的 crate：`ffi.rs`（420 个声明，ABI `20400`）、`lib.rs`（C struct 定义）、`abi_layout_tests.rs`（结构体布局校验） | 只做 1:1 原始绑定，不写业务逻辑 |
+| `onecat-sys` | **L2.5** | 唯一允许 `extern "C"` 的 crate：`ffi.rs`（ABI `20401`）、`lib.rs`（C struct 定义）、`abi_layout_tests.rs`（结构体布局校验） | 只做 1:1 原始绑定，不写业务逻辑 |
 | `onecat-ops` | **L2.5** | 将 `onecat-sys` 封装为类型安全 Rust API：`runtime.rs`（含 `query_backend_info`）、`linear.rs`（含 LoRA BGMV）、`attention.rs`, `moe.rs`, `norm_hc.rs`, `ssm.rs`, `spec.rs`, `vision.rs`, `comm.rs`, `mem.rs` | 吸收全部 `unsafe`；所有调用必须传 descriptor struct（禁止 `clippy::too_many_arguments` 例外） |
 | `onecat-plan` | **L3** | `EngineConfig`（硬上限 `<= 25` 字段）、`ModelConfig` / `ModelFamily` 解析、`SM70ExecutionPlan` 显存/并发/分桶确定性规划、`backend.rs`（`ArchBackend` / `BackendCapabilities` / `resolve_backend_library` 多架构插件边界） | 唯一配置与策略事实来源；禁止在模型/引擎里私自读环境变量 |
 | `onecat-kv` | **L3** | `PagedKvAllocator`、SGLang 风格 `RadixCache`（LPM 最长前缀匹配 + LoRA 多租户隔离 + LRU 驱逐）、`HybridPrefixCache`（Qwen4 QSA+PLE / Inkling-2 SConv 全量递归 L2 CPU HiCache） | 与具体模型解耦，只通过 block id 与 state slot id 交互 |
@@ -113,7 +113,7 @@ flowchart TD
 | `vision_bridge.rs` | 图像嵌入注入与 MRoPE 位置偏移桥接 | 全部多模态 VLM |
 | `embed_pool.rs` | `/v1/embeddings` 隐藏态池化与 L2 归一化 | 全部模型 |
 
-### 3.2 `csrc/{core,sm70,sm86}/kernels/` 8 大能力族矩阵
+### 3.2 `csrc/{core,sm70,sm75,sm80,sm86}/kernels/` 8 大能力族矩阵
 
 | 算子族 | 已有核心实现（可直接复用） |
 |---|---|
@@ -136,7 +136,7 @@ flowchart TD
 2. **明确瓶颈证明**：有 `nsys`/微基准数据证明现有组合存在显著 DRAM 往返或 launch 开销，且新融合 Kernel 能带来可量化收益（如 `ms/round` 降低 `>= 3%`）。
 
 ### 4.2 标准 6 步开发流程（按顺序执行，一步不落）
-1. **归类选址**：放入 `csrc/{core,sm70,sm86}/kernels/<family>/<capability>.cu`（`CMakeLists.txt` 通过 `GLOB_RECURSE CONFIGURE_DEPENDS` 自动发现，**严禁建新目录**，单文件硬上限 `<= 1,500 LOC`，共享 device helper 拆到同目录 `*_common.cuh`）。
+1. **归类选址**：放入 `csrc/{core,sm70,sm75,sm80,sm86}/kernels/<family>/<capability>.cu`（`CMakeLists.txt` 通过 `GLOB_RECURSE CONFIGURE_DEPENDS` 自动发现，**严禁建新目录**，单文件硬上限 `<= 1,500 LOC`，共享 device helper 拆到同目录 `*_common.cuh`）。
 2. **设计纯 C 描述符 ABI**：在对应 `csrc/core/include/onecat/ops_<family>.h` 添加：
    - 命名规范：`Onecat<Capability>Desc` + `OnecatStatus onecat_<capability>_<action>(...)`；**严禁出现模型名或硬编码维度前缀**（如 `qwen4_`、`dsv41_`、`inkling2_`、`k2048_` 等均会被 CI 门禁直接拒收）。
    - 头文件禁止 `#include <cuda_runtime.h>` / `<cuda_fp16.h>` / C++ 类型，设备指针统一 `const void*` / `void*` 或基本 C99 标量指针。

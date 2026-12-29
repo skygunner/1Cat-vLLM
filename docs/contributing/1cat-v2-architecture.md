@@ -56,7 +56,7 @@ Dependencies strictly flow top-down (`L5 -> L4 -> L3 -> L2.5 -> L2/L1/L0`). Neve
 
 Follow this exact order when adding or modifying an SM70 operator:
 
-1. **Reuse First**: Search `csrc/core/include/onecat/ops_*.h` and `csrc/{core,sm70,sm86}/kernels/<family>/` before writing a new kernel. Extend an existing capability family or descriptor rather than duplicating a GEMM/MoE/Attention path.
+1. **Reuse First**: Search `csrc/core/include/onecat/ops_*.h` and `csrc/{core,sm70,sm75,sm80,sm86}/kernels/<family>/` before writing a new kernel. Extend an existing capability family or descriptor rather than duplicating a GEMM/MoE/Attention path.
 2. **Pure-C Descriptor ABI**: Define a flat POD `Onecat*Desc` struct and `OnecatStatus onecat_<family>_<op>(...)` in the matching `csrc/core/include/onecat/ops_*.h` (no CUDA/C++/STL types in headers).
 3. **3-Way ABI Layout Lockstep**: Register every new/modified struct in ALL THREE places:
    - `csrc/core/runtime/abi_layout.cpp`
