@@ -148,6 +148,8 @@ impl DpLockstepScheduler {
             });
             seq.prompt_processed = start + chunk;
             seq.kv_len = seq.prompt_processed;
+            // Count scheduled prefill work, including replay, never the cached prefix.
+            self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(chunk as u64);
             dp_budget[dp] = dp_budget[dp].saturating_sub(chunk);
             active_dp_mask |= 1u32 << dp;
         }

@@ -339,10 +339,7 @@ pub async fn chat_completions_handler(
     let timings = telemetry
         .and_then(|t| CompletionTimings::new(t, prompt_len, max_cached_tokens, comp_tokens));
     let metrics = telemetry.and_then(ResponseMetrics::from_telemetry);
-    let usage_timings = single.and_then(|item| match &item.telemetry {
-        Some(t) => UsageTimings::from_telemetry(t),
-        None => UsageTimings::from_telemetry(&fallback_request_telemetry(t_submit, timing)),
-    });
+    let usage_timings = telemetry.and_then(UsageTimings::from_telemetry);
     let mut reasoning_tokens_total: usize = 0;
     let mut choices = Vec::with_capacity(collected.len());
     for (index, item) in collected.into_iter().enumerate() {

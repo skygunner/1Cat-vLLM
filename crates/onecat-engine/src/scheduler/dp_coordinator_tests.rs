@@ -196,6 +196,7 @@ fn lockstep_dp2_pure_phase_prefill_to_spec_decode_and_prefix_reuse() {
         .expect("seq3 present");
     assert_eq!(seq3.start_pos, 1024);
     assert_eq!(seq3.num_tokens, 3);
+    assert_eq!(sched.snapshot().total_prompt_tokens, 1024 + 512 + 3);
     assert_eq!(step3.kv_transfers.len(), 1);
     assert!(sched.snapshot().prefix_cache_hit_tokens >= 1024);
     assert!(sched.snapshot().prefill_time_us > 0);

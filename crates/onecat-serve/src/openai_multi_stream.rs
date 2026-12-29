@@ -217,7 +217,6 @@ pub(crate) fn unfold_multi_sse(
         prompt_len: usize,
         cached_by_prompt: Vec<Option<usize>>,
         t_submit: Instant,
-        first_payload_t: Option<Instant>,
         last_payload_t: Option<Instant>,
         span: ActiveRequestSpan,
         usage_meta: Option<MultiUsageMeta>,
@@ -233,7 +232,6 @@ pub(crate) fn unfold_multi_sse(
         prompt_len,
         cached_by_prompt: vec![None; prompt_count.max(1)],
         t_submit,
-        first_payload_t: None,
         last_payload_t: None,
         span,
         usage_meta,
@@ -255,7 +253,6 @@ pub(crate) fn unfold_multi_sse(
                     let now = Instant::now();
                     match st.last_payload_t {
                         None => {
-                            st.first_payload_t = Some(now);
                             st.span.record_prefill(now.duration_since(st.t_submit));
                         }
                         Some(prev) => st.span.record_decode(now.duration_since(prev)),
@@ -299,21 +296,9 @@ pub(crate) fn unfold_multi_sse(
                             .flatten()
                             .sum::<usize>()
                             .min(st.prompt_len);
-                        let mut usage =
+                        // Overlapping choices have no single measured prefill interval.
+                        let usage =
                             Usage::with_cache(st.prompt_len, total_cached, st.total_completion);
-                        if let Some(ft) = st.first_payload_t {
-                            let ttft_s = ft.duration_since(st.t_submit).as_secs_f64();
-                            let decode_s = st
-                                .last_payload_t
-                                .map_or(0.0, |lt| lt.saturating_duration_since(ft).as_secs_f64());
-                            usage.timings = Some(crate::openai::openai_prompt::UsageTimings {
-                                queue_s: 0.0,
-                                prefill_s: ttft_s,
-                                decode_s,
-                                inference_s: ttft_s + decode_s,
-                                ttft_s,
-                            });
-                        }
                         let serialized = if u.is_completion {
                             serde_json::to_string(&CompletionResponse {
                                 id: u.req_id.clone(),

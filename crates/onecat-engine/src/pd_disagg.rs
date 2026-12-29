@@ -352,6 +352,7 @@ impl PdOrchestrator {
             .last_prefill_ms_bits
             .store(prefill_ms.to_bits(), Ordering::Relaxed);
         Ok(PdPrefillResponse {
+            timing: ready.timing,
             prefill_instance_id: self.instance_id,
             xfer_id: ready.xfer_id,
             first_token: ready.first_token,

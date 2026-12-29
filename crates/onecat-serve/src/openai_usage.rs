@@ -2,8 +2,6 @@
 // Copyright (c) 2025-2026 1CatAI and contributors
 //! OpenAI token usage DTOs with 1Cat-vLLM v1 prefix-cache, context, and reasoning parity.
 
-use std::time::Instant;
-
 use serde::{Deserialize, Serialize};
 
 use crate::openai::openai_prompt::{PromptTokensDetails, UsageTimings};
@@ -226,29 +224,6 @@ impl Usage {
             ..Default::default()
         });
         self
-    }
-}
-
-pub(crate) fn fallback_request_telemetry(
-    t_submit: Instant,
-    timing: (Option<Instant>, Option<Instant>),
-) -> onecat_engine::RequestTelemetry {
-    let pf = timing
-        .0
-        .map_or(0.0, |ft| ft.duration_since(t_submit).as_secs_f64());
-    let dec = match timing {
-        (Some(ft), Some(lt)) => lt.saturating_duration_since(ft).as_secs_f64(),
-        _ => 0.0,
-    };
-    onecat_engine::RequestTelemetry {
-        queue_s: 0.0,
-        prefill_s: pf,
-        decode_s: dec,
-        inference_s: pf + dec,
-        ttft_s: pf,
-        num_spec_steps: 0,
-        num_draft_tokens: 0,
-        num_accepted_draft_tokens: 0,
     }
 }
 

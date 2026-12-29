@@ -15,13 +15,15 @@ use tracing::warn;
 use crate::request::{GenerateRequest, TokenLogprobInfo, VisionImageInput};
 use crate::tokenizer::TokenizerDecode;
 
-use super::detokenizer::{SeqDetokState, emit_deferred_token};
+use super::detokenizer::{PrefillClock, SeqDetokState, emit_deferred_token};
 use super::vision_prefix::{commit_kv_prefix, image_spans};
 use super::{ActiveSequence, ContinuousScheduler};
+use crate::pd_wire::PdPrefillTiming;
 
 /// Metadata returned by a Prefill cluster once prefill completes and its KV + state slot are held.
 #[derive(Debug, Clone)]
 pub struct PdPrefillReady {
+    pub timing: Option<PdPrefillTiming>,
     pub xfer_id: u64,
     pub first_token: i32,
     pub first_logprob: Option<TokenLogprobInfo>,
@@ -49,6 +51,7 @@ pub(crate) struct PendingPdPrefill {
 
 /// Newly held prefill waiting for `pp_coordinator_loop` to attach DSpark-5 initial drafts & notify.
 pub struct PdNewlyHeld {
+    pub timing: Option<PdPrefillTiming>,
     pub xfer_id: u64,
     pub state_slot: i32,
     pub first_token: i32,
@@ -89,6 +92,8 @@ pub enum PdReserveOutcome {
 
 /// Parameters to promote a reserved + IB-transferred Decode sequence into active Decode execution.
 pub struct PdActivateDecodeSpec {
+    pub started_at: Instant,
+    pub timing: Option<PdPrefillTiming>,
     pub seq_id: u64,
     pub req: GenerateRequest,
     pub first_token: i32,
@@ -203,10 +208,11 @@ impl ContinuousScheduler {
             .iter()
             .map(|&bid| ((bid.max(0) as usize) % dcp) as u8)
             .collect();
-        let cached_tokens = self
-            .detok_states
-            .remove(&seq_id)
-            .map_or(0, |d| d.cached_tokens);
+        let detok = self.detok_states.remove(&seq_id);
+        let timing = detok
+            .as_ref()
+            .and_then(|d| d.prefill_timing(Instant::now()));
+        let cached_tokens = detok.map_or(0, |d| d.cached_tokens);
         let first_token = seq.generated_tokens[0];
         let first_logprob = seq.last_logprob.clone();
 
@@ -230,6 +236,7 @@ impl ContinuousScheduler {
             },
         );
         self.pd_newly_held.push(PdNewlyHeld {
+            timing,
             xfer_id,
             state_slot,
             first_token,
@@ -472,6 +479,8 @@ impl ContinuousScheduler {
             spec.req.sampling.stop_strings.clone(),
             spec.req.tx.clone(),
         );
+        detok.queued_at = spec.started_at;
+        detok.prefill = PrefillClock::Remote(spec.timing);
         let now = Instant::now();
         let decode_pos = if self.uses_physical_kv_positions {
             prompt_len as i32
@@ -703,6 +712,8 @@ mod tests {
         let inj = d_sched
             .pd_activate_decode(
                 PdActivateDecodeSpec {
+                    started_at: Instant::now(),
+                    timing: newly[0].timing,
                     seq_id: 500,
                     req: d_req,
                     first_token: 20,
@@ -719,6 +730,12 @@ mod tests {
         let first_out = d_rx.try_recv().unwrap();
         assert_eq!(first_out.token_id, 20);
         assert_eq!(first_out.completion_tokens, 1);
+        let measured = newly[0].timing.unwrap().prefill_s;
+        let detok = &d_sched.detok_states[&500];
+        assert_eq!(
+            detok.prefill_timing(Instant::now()).unwrap().prefill_s,
+            measured
+        );
 
         // First Decode step MUST carry engram_prefix_seeds=[17, 18, 19] AND needs_penalty_seed=true!
         let ScheduledWork::Standard(d_step1) = d_sched.schedule_next().unwrap() else {
@@ -743,6 +760,7 @@ mod tests {
         let mut prompt2 = prompt[..8].to_vec();
         prompt2.extend([30, 31, 32, 33, 34]); // 13 tokens -> 4 blocks (2 cached + 2 delta)
         assert_eq!(d_sched.pd_peek_prefix_blocks(&prompt2, &[], 0), 2);
+        assert_eq!(d_sched.pd_peek_prefix_blocks(&prompt2, &[], 1 << 63), 0);
         let parities2 = vec![
             newly[0].block_parities[0],
             newly[0].block_parities[1],

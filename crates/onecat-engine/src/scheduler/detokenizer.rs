@@ -8,8 +8,14 @@ use tokenizers::Tokenizer;
 
 use tokio::sync::mpsc;
 
+use crate::pd_wire::PdPrefillTiming;
 use crate::request::{FinishReason, RequestTelemetry, TokenLogprobInfo, TokenOutput};
 use crate::tokenizer::TokenizerDecode;
+
+pub(super) enum PrefillClock {
+    Local(Instant),
+    Remote(Option<PdPrefillTiming>),
+}
 
 /// Per-sequence incremental detokenizer state & SSE channel sender.
 ///
@@ -36,7 +42,7 @@ pub(crate) struct SeqDetokState {
     pub(super) stop_strings: Vec<String>,
     pub(super) tx: mpsc::UnboundedSender<TokenOutput>,
     pub(super) queued_at: Instant,
-    pub(super) scheduled_at: Instant,
+    pub(super) prefill: PrefillClock,
     pub(super) first_token_at: Option<Instant>,
     pub(super) spec_steps: usize,
     pub(super) draft_tokens: usize,
@@ -44,6 +50,20 @@ pub(crate) struct SeqDetokState {
 }
 
 impl SeqDetokState {
+    pub(super) fn prefill_timing(&self, first: Instant) -> Option<PdPrefillTiming> {
+        match self.prefill {
+            PrefillClock::Local(start) => Some(PdPrefillTiming {
+                queue_s: start
+                    .saturating_duration_since(self.queued_at)
+                    .as_secs_f64(),
+                prefill_s: first
+                    .saturating_duration_since(start.max(self.queued_at))
+                    .as_secs_f64(),
+            }),
+            PrefillClock::Remote(timing) => timing,
+        }
+    }
+
     pub(super) fn mask_prefix(&self, provider: &dyn crate::request::TokenMaskProvider) -> &str {
         provider.set_pending_tokens(&self.generated_u32[self.read_offset..]);
         &self.decoded_text
@@ -69,7 +89,7 @@ impl SeqDetokState {
             stop_strings,
             tx,
             queued_at: now,
-            scheduled_at: now,
+            prefill: PrefillClock::Local(now),
             first_token_at: None,
             spec_steps: 0,
             draft_tokens: 0,
@@ -499,24 +519,21 @@ pub(super) fn emit_deferred_token<T: TokenizerDecode + ?Sized>(
 
     let now = Instant::now();
     let first = *detok.first_token_at.get_or_insert(now);
-    let telemetry = finish_reason.is_some().then(|| {
-        let sched = detok.scheduled_at.max(detok.queued_at);
-        let first = first.max(sched);
-        let last = now.max(first);
-        Box::new(RequestTelemetry {
-            queue_s: sched
-                .saturating_duration_since(detok.queued_at)
-                .as_secs_f64(),
-            prefill_s: first.saturating_duration_since(sched).as_secs_f64(),
-            decode_s: last.saturating_duration_since(first).as_secs_f64(),
-            inference_s: last.saturating_duration_since(sched).as_secs_f64(),
+    let telemetry = finish_reason.and_then(|_| {
+        let PdPrefillTiming { queue_s, prefill_s } = detok.prefill_timing(first)?;
+        let decode_s = now.saturating_duration_since(first).as_secs_f64();
+        Some(Box::new(RequestTelemetry {
+            queue_s,
+            prefill_s,
+            decode_s,
+            inference_s: prefill_s + decode_s,
             ttft_s: first
                 .saturating_duration_since(detok.queued_at)
                 .as_secs_f64(),
             num_spec_steps: detok.spec_steps,
             num_draft_tokens: detok.draft_tokens,
             num_accepted_draft_tokens: detok.accepted_draft_tokens,
-        })
+        }))
     });
 
     let _ = detok.tx.send(TokenOutput {

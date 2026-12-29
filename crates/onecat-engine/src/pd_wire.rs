@@ -307,8 +307,17 @@ pub struct PdPrefillRequest {
     pub decode_cached_blocks: usize,
 }
 
+/// Measured on the prefill worker, excluding transfer and decode reservation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct PdPrefillTiming {
+    pub queue_s: f64,
+    pub prefill_s: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PdPrefillResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<PdPrefillTiming>,
     pub prefill_instance_id: u64,
     pub xfer_id: u64,
     pub first_token: i32,

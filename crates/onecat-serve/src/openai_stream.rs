@@ -64,7 +64,6 @@ pub struct ChatSseDriver {
     pending_token_ids: Vec<i32>,
     output_preview: String,
     request_telemetry: Option<RequestTelemetry>,
-    fallback_timings: Option<UsageTimings>,
     max_context: Option<usize>,
 }
 
@@ -99,7 +98,6 @@ impl ChatSseDriver {
             pending_token_ids: Vec::new(),
             output_preview: String::new(),
             request_telemetry: None,
-            fallback_timings: None,
             max_context: None,
         }
     }
@@ -319,7 +317,7 @@ impl ChatSseDriver {
             self.cached_tokens,
             self.completion_tokens,
         )
-        .with_timings(timings.or_else(|| self.fallback_timings.clone()))
+        .with_timings(timings)
         .with_context(self.max_context.map(|max| {
             crate::openai_types::ContextUsage::new(self.prompt_tokens, self.completion_tokens, max)
         }))
@@ -631,16 +629,11 @@ pub(crate) fn stream_chat_sse(
                         .record_tokens(st.prompt_tokens, st.completion_tokens);
 
                     let is_end = tok.finish_reason.is_some();
-                    if is_end && !tok.finish_reason.is_some_and(FinishReason::is_error) {
-                        if let Some(t) = tok.telemetry.as_deref() {
-                            st.driver.set_request_telemetry(t.clone());
-                        } else {
-                            let fallback = crate::openai_types::fallback_request_telemetry(
-                                st.t_submit,
-                                (st.first_tok_t, st.last_tok_t),
-                            );
-                            st.driver.fallback_timings = UsageTimings::from_telemetry(&fallback);
-                        }
+                    if is_end
+                        && !tok.finish_reason.is_some_and(FinishReason::is_error)
+                        && let Some(t) = tok.telemetry.as_deref()
+                    {
+                        st.driver.set_request_telemetry(t.clone());
                     }
                     let lp = st
                         .want_logprobs

@@ -649,13 +649,8 @@ impl DpLockstepScheduler {
     ) {
         let req = item.req;
         let enqueued_at = item.enqueued_at;
-        let is_resume = item.preempted_detok.is_some();
         let seq_id = req.id;
         let prompt_len = req.prompt_tokens.len();
-        self.prefix_cache_lookups = self.prefix_cache_lookups.saturating_add(1);
-        self.prefix_cache_total_prompt_tokens = self
-            .prefix_cache_total_prompt_tokens
-            .saturating_add(prompt_len as u64);
 
         let prefix_tokens = vision_salted_prefix_tokens(
             &req.prompt_tokens,
@@ -672,18 +667,19 @@ impl DpLockstepScheduler {
         );
         self.drain_evicted_dp(target_dp);
 
-        if cached_tokens > 0 {
-            self.prefix_cache_hits = self.prefix_cache_hits.saturating_add(1);
-            self.prefix_cache_hit_tokens = self
-                .prefix_cache_hit_tokens
-                .saturating_add(cached_tokens as u64);
-        }
-        if !is_resume {
-            self.total_prompt_tokens = self.total_prompt_tokens.saturating_add(prompt_len as u64);
-        }
-
         let all_tokens = req.prompt_tokens.clone();
         let detok = item.preempted_detok.unwrap_or_else(|| {
+            // Re-admission keeps the original request's prompt and hit count.
+            self.prefix_cache_lookups = self.prefix_cache_lookups.saturating_add(1);
+            self.prefix_cache_total_prompt_tokens = self
+                .prefix_cache_total_prompt_tokens
+                .saturating_add(prompt_len as u64);
+            if cached_tokens > 0 {
+                self.prefix_cache_hits = self.prefix_cache_hits.saturating_add(1);
+                self.prefix_cache_hit_tokens = self
+                    .prefix_cache_hit_tokens
+                    .saturating_add(cached_tokens as u64);
+            }
             SeqDetokState::new(
                 prompt_len,
                 cached_tokens,

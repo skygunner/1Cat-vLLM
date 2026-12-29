@@ -173,6 +173,7 @@ impl PdOrchestrator {
         cfg: Arc<PdClientConfig>,
         preferred_peer: Option<String>,
     ) {
+        let started_at = Instant::now();
         let prompt_len = req.prompt_tokens.len();
         if req.cancel.is_cancelled() || req.tx.is_closed() {
             return;
@@ -310,7 +311,15 @@ impl PdOrchestrator {
                 completion_tokens: 1,
                 logprob_info: prefill_resp.first_logprob.map(TokenLogprobInfo::from),
                 matched_stop: None,
-                telemetry: None,
+                telemetry: prefill_resp.timing.map(|t| {
+                    Box::new(crate::request::RequestTelemetry {
+                        queue_s: t.queue_s,
+                        prefill_s: t.prefill_s,
+                        inference_s: t.prefill_s,
+                        ttft_s: started_at.elapsed().as_secs_f64(),
+                        ..Default::default()
+                    })
+                }),
             });
             self.metrics
                 .zero_xfer_completions
@@ -464,6 +473,8 @@ impl PdOrchestrator {
             .store(recv_report.elapsed_ms.to_bits(), Ordering::Relaxed);
 
         let activate_spec = PdActivateDecodeSpec {
+            started_at,
+            timing: prefill_resp.timing,
             seq_id: req.id,
             req,
             first_token: prefill_resp.first_token,

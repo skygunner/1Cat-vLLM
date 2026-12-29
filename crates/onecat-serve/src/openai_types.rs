@@ -307,7 +307,6 @@ pub(crate) use crate::openai::openai_prompt::{openai_error, openai_stream_eof_er
 
 #[path = "openai_usage.rs"]
 mod openai_usage;
-pub(crate) use openai_usage::fallback_request_telemetry;
 pub use openai_usage::{CompletionTimings, CompletionTokensDetails, ContextUsage, Usage};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

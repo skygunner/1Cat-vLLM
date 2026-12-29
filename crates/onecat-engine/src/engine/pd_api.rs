@@ -303,6 +303,7 @@ pub(super) fn flush_newly_held_prefills(
     for held in scheduler.take_newly_held_prefills() {
         let initial_drafts = pp_coord.slot_pending_drafts(held.state_slot);
         let ready = PdPrefillReady {
+            timing: held.timing,
             xfer_id: held.xfer_id,
             first_token: held.first_token,
             first_logprob: held.first_logprob,
