@@ -649,6 +649,9 @@ async fn telemetry_handler(State(state): State<ServeState>) -> Json<Value> {
         state.created_unix,
         crate::unix_now(),
     );
+    if let Some(fields) = body.as_object_mut() {
+        fields.extend(onecat_engine::gpu_telemetry::fields(&state.engine.plan().devices).await);
+    }
     let files = state.engine.fingerprints();
     for (name, value) in [
         (

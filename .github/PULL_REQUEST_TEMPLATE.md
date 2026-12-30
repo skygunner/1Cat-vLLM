@@ -21,7 +21,9 @@ PLEASE FILL IN THE PR DESCRIPTION BELOW BEFORE REQUESTING REVIEW.
 
 > For documentation-only changes, write **N/A — docs/tooling only** for GPU rows and run `bash tools/v2/check_v2_hygiene.sh --check-source .`.
 
-- [ ] `bash tools/v2/check_v2_hygiene.sh --check-source .` (20/20 gates)
+- [ ] `bash tools/v2/check_v2_hygiene.sh --check-source .` (source and FFI checks)
+- [ ] `bash tools/v2/check_v2_hygiene.sh --check-elf crates/target/release` (Rust binary dependencies)
+- [ ] `bash tools/v2/check_v2_hygiene.sh --all . build/cpp` (source, native ELF dependencies and backend exports with `nm`)
 - [ ] `shellcheck -s bash --severity=error tools/v2/*.sh`
 - [ ] `cargo fmt --manifest-path crates/Cargo.toml --all -- --check`
 - [ ] `cargo clippy --manifest-path crates/Cargo.toml --workspace --locked --all-targets -- -D warnings`

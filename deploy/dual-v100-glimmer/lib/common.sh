@@ -34,7 +34,22 @@ export LD_LIBRARY_PATH="${ONECAT_REPO_ROOT}/build/cpp:${CUDA_HOME}/lib64${LD_LIB
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES-0,1}"
 ONECAT_BIN="${ONECAT_REPO_ROOT}/crates/target/release/onecat"
 SM70_LIB="${ONECAT_REPO_ROOT}/build/cpp/lib1cat_sm70.so"
-PIDFILE="${LOG_DIR}/onecat-serve.pid"
+
+# Match the subcommand as a separate argument, never a substring of a model path.
+onecat_servers() {
+  local pid candidates
+  local -a argv
+  candidates=$(pgrep -x onecat) || {
+    [[ $? == 1 ]] && return 0  # No matches.
+    return 1
+  }
+  for pid in $candidates; do
+    mapfile -d '' -n 2 -t argv 2>/dev/null < "/proc/$pid/cmdline" || continue
+    if [[ ${argv[1]:-} == serve ]]; then
+      printf '%s\n' "$pid"
+    fi
+  done
+}
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -127,13 +142,31 @@ check_port_free() {
   fi
 }
 
+owns_listener() {
+  local pid=$1 inode port sockets
+  printf -v port '%04X' "$SERVE_PORT"
+  # Linux TCP_LISTEN is 0A. A different process can win the port after preflight.
+  sockets=$(readlink /proc/"$pid"/fd/* 2>/dev/null || true)
+  while read -r inode; do
+    grep -Fxq "socket:[$inode]" <<<"$sockets" && return 0
+  done < <(awk -v port=":$port" '$4 == "0A" && $2 ~ port "$" { print $10 }' \
+    /proc/"$pid"/net/tcp{,6} 2>/dev/null)
+  return 1
+}
+
 wait_health() {
-  local i
-  for i in $(seq 1 180); do
+  local i pid=$1 status=0
+  for ((i=0; i<180; i++)); do
+    kill -0 "$pid" 2>/dev/null || break
     if api_curl -fsS --max-time 2 "${CLIENT_URL}/ready" >/dev/null 2>&1; then
-      return 0
+      owns_listener "$pid" && kill -0 "$pid" 2>/dev/null && return 0
     fi
+    kill -0 "$pid" 2>/dev/null || break
     sleep 2
   done
+  if ! kill -0 "$pid" 2>/dev/null; then
+    wait "$pid" || status=$?
+    printf 'server pid %s exited before readiness (status %s)\n' "$pid" "$status" >&2
+  fi
   return 1
 }

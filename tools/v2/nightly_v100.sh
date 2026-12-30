@@ -53,7 +53,13 @@ pid=$!
 trap stop_server EXIT
 trap 'exit 1' INT TERM
 deadline=$((SECONDS + 180))
-until curl --noproxy '*' --max-time 2 -fs "$url/health" 2>/dev/null |
+health() {
+  if [[ -n ${ONECAT_API_KEY:-} ]]; then
+    [[ $ONECAT_API_KEY != *[[:space:]]* ]] || return 1
+    printf 'Authorization: Bearer %s\n' "$ONECAT_API_KEY"
+  fi | curl --noproxy '*' -H @- --max-time 2 -fs "$url/health" 2>/dev/null
+}
+until health |
   jq -e --arg model "$name" '.status == "ok" and .ready_secs > 0 and .model == $model' >/dev/null; do
   if ! kill -0 "$pid" 2>/dev/null || (( SECONDS >= deadline )); then
     echo "Nightly server failed to start, see build/v100_serve.log" >&2
@@ -61,6 +67,6 @@ until curl --noproxy '*' --max-time 2 -fs "$url/health" 2>/dev/null |
   fi
   sleep 1
 done
-"$bin" verify --base-url "$url" --model "$name" "${http_args[@]}" \
+"$bin" verify --base-url "$url" --model "$name" --tp "$tp" "${http_args[@]}" \
   --json-out build/v100_http.json || failed=1
 exit "$failed"

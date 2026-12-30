@@ -4,6 +4,7 @@
 // and Full MTP k=1..4 Speculative Decoding.
 
 mod compiled_loop;
+pub use compiled_loop::validate_backend_sm_range;
 mod compiled_vision;
 mod host_kv_slab;
 pub(crate) mod host_state_slab;
@@ -35,7 +36,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use onecat_models::PoolingStrategy;
 use onecat_ops::{
-    Comm, Session, SmPartition, probe_all_devices, query_backend_info, verify_abi_version,
+    Comm, Session, SmPartition, probe_all_devices, query_backend_info, verify_device_backend,
 };
 use onecat_plan::{
     BackendCapabilities, EngineConfig, ModelConfig, PdRole, SM70ExecutionPlan,
@@ -110,7 +111,7 @@ impl OnecatEngine {
         if config.pp_size <= 1 {
             onecat_ops::ensure_eager_cuda_module_loading();
         }
-        let abi = verify_abi_version()?;
+        let abi = verify_device_backend(&config.devices)?;
         let hw_infos = probe_all_devices()?;
         let model_cfg = ModelConfig::from_engine_config(&config)?;
         let mut plan = SM70ExecutionPlan::resolve_with_scheduler_config(

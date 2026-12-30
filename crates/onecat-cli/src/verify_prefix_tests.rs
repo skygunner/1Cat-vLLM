@@ -31,20 +31,56 @@ fn real_domain_bound_accepts_small_drift_and_rejects_excess_or_miss() {
     let warm = mk_probe(1008, 49, -0.0153);
     let replay = mk_probe(1136, 49, -0.0153);
     let mut fails = Vec::new();
-    let d = evaluate_real_domain_probe("geo", Some(&cold), &warm, &replay, 0.02, &mut fails);
+    let d = evaluate_real_domain_probe("geo", Some(&cold), &warm, &replay, 1136, 0.02, &mut fails);
     assert!(fails.is_empty(), "{fails:?}");
     assert!(d.unwrap_or(1.0) < 0.004);
 
     let bad_warm = mk_probe(1008, 49, -0.05);
     let bad_replay = mk_probe(1136, 49, -0.05);
-    evaluate_real_domain_probe("geo", Some(&cold), &bad_warm, &bad_replay, 0.02, &mut fails);
+    evaluate_real_domain_probe(
+        "geo",
+        Some(&cold),
+        &bad_warm,
+        &bad_replay,
+        1136,
+        0.02,
+        &mut fails,
+    );
     assert_eq!(fails.len(), 1);
     assert!(fails[0].contains("exceeded normal-path bound"));
 
     let no_hit = mk_probe(0, 49, -0.0118);
     let mut hit_fails = Vec::new();
-    evaluate_real_domain_probe("geo", Some(&cold), &no_hit, &replay, 0.02, &mut hit_fails);
+    evaluate_real_domain_probe(
+        "geo",
+        Some(&cold),
+        &no_hit,
+        &replay,
+        1136,
+        0.02,
+        &mut hit_fails,
+    );
     assert!(!hit_fails.is_empty());
+}
+
+#[test]
+fn only_a_rendered_turn_can_use_the_earlier_first_checkpoint() {
+    let mut ids = vec![1; 1137];
+    let suffix = [91, 92, 93];
+    assert_eq!(super::first_replay_hit(&ids, &suffix), 1136);
+    ids[1134..].copy_from_slice(&suffix);
+    assert_eq!(super::first_replay_hit(&ids, &suffix), 1120);
+    assert_eq!(super::first_replay_hit(&ids, &[1, 91, 92, 93]), 1120);
+    assert_eq!(super::first_replay_hit(&ids, &[2, 91, 92, 93]), 1136);
+    ids.splice(0..0, [2; 15]);
+    assert_eq!(super::first_replay_hit(&ids, &suffix), 1136);
+    let warm = mk_probe(1008, 49, -0.1);
+    let short = mk_probe(1120, 49, -0.1);
+    let mut fails = Vec::new();
+    evaluate_real_domain_probe("turn", None, &warm, &short, 1120, 0.02, &mut fails);
+    assert!(fails.is_empty());
+    evaluate_real_domain_probe("full", None, &warm, &short, 1136, 0.02, &mut fails);
+    assert_eq!(fails.len(), 1);
 }
 
 #[test]

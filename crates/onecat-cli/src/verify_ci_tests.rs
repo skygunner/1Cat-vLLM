@@ -5,27 +5,6 @@
 use super::*;
 
 #[test]
-fn nvidia_smi_csv_checks_clocks_and_ecc() {
-    let csv = "00000000:AF:00.0, 0, V100, 1530, 0, 128\n00000000:B0:00.0, 1, T1000, 1380, N/A, 256\n00000000:B1:00.0, 2, V100, 1530, 3, 512\n";
-    let buses = [
-        "0000:af:00.0".into(),
-        "0000:b0:00.0".into(),
-        "0000:b1:00.0".into(),
-    ];
-    let (gpus, v) = parse_nvidia_smi_csv(csv, &buses, 1500);
-    assert_eq!(gpus.len(), 3);
-    assert_eq!(gpus[1].ecc, None);
-    assert_eq!(v.len(), 3);
-    assert!(!parse_nvidia_smi_csv("", &buses, 1500).1.is_empty());
-    assert!(v[1].contains("GPU 1 SM clock 1380"));
-    assert!(v[2].contains("GPU 2 uncorrected ECC errors = 3"));
-    let (selected, errors) = parse_nvidia_smi_csv(csv, &[buses[2].clone(), buses[0].clone()], 1500);
-    assert_eq!(selected.len(), 2);
-    assert_eq!(errors, ["GPU 2 uncorrected ECC errors = 3"]);
-    assert!(parse_nvidia_smi_csv(csv, &buses[..1], 1500).1.is_empty());
-}
-
-#[test]
 fn bench_report_parsing_and_threshold_gates() {
     let sample = "  total_ready_s   : 5.420 s\nTokens : [791, 6864, 315, 9822, 374]\n1024  92.10  11118.3  8.25  121.2  31.50  3.82\n  -> streams=8 ttft_min=88.10ms ttft_p50=90.00ms ttft_max=92.10ms spread=4.00ms wall=612.00ms\n";
     let parsed = parse_bench_output(sample);
@@ -185,6 +164,7 @@ async fn prefix_contract_rejects_empty_baseline_json_before_passing() {
         packs_root: None,
         base_url: Some("http://127.0.0.1:9".into()),
         cold_base_url: None,
+        authorization: None,
         model: Some("demo".into()),
         baseline_json: Some(base_path.clone()),
         max_regression_pct: 3.0,
@@ -213,7 +193,7 @@ async fn prefix_contract_rejects_empty_baseline_json_before_passing() {
 
 async fn read_http_request(
     stream: &mut tokio::net::TcpStream,
-) -> Option<(String, String, Vec<u8>)> {
+) -> Option<(String, String, Vec<u8>, bool)> {
     use tokio::io::AsyncReadExt;
     let mut buf = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
@@ -249,7 +229,10 @@ async fn read_http_request(
         buf.extend_from_slice(&tmp[..n]);
     }
     let body = buf[header_end..buf.len().min(header_end + content_len)].to_vec();
-    Some((method, path, body))
+    let keyed = head
+        .lines()
+        .any(|line| line.eq_ignore_ascii_case("authorization: Bearer fixture"));
+    Some((method, path, body, keyed))
 }
 
 fn mock_chat_response(content: &str, cached: u64) -> Value {
@@ -285,7 +268,10 @@ fn mock_chat_response(content: &str, cached: u64) -> Value {
     })
 }
 
-async fn spawn_mock_verify_server(is_cold: bool) -> (String, tokio::task::JoinHandle<()>) {
+async fn spawn_mock_verify_server(
+    is_cold: bool,
+    require_key: bool,
+) -> (String, tokio::task::JoinHandle<()>) {
     use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
     use tokio::io::AsyncWriteExt;
@@ -305,9 +291,16 @@ async fn spawn_mock_verify_server(is_cold: bool) -> (String, tokio::task::JoinHa
             let seen_full = Arc::clone(&seen_full);
             let seen_chat = Arc::clone(&seen_chat);
             tokio::spawn(async move {
-                let Some((method, path, body)) = read_http_request(&mut stream).await else {
+                let Some((method, path, body, keyed)) = read_http_request(&mut stream).await else {
                     return;
                 };
+                if require_key && !keyed {
+                    stream
+                        .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+                        .await
+                        .unwrap();
+                    return;
+                }
                 let resp = match (method.as_str(), path.as_str()) {
                     ("GET", "/health") => json!({
                         "model": "demo",
@@ -434,6 +427,7 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
             models_root: None,
             packs_root: None,
             base_url: Some(base),
+            authorization: cold.as_ref().map(|_| bearer("fixture").unwrap().unwrap()),
             cold_base_url: cold,
             model: Some("demo".into()),
             baseline_json: baseline,
@@ -449,7 +443,7 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
         };
 
     // 1. Single-server --prefix-contract (no baseline): delta must be null (unmeasured).
-    let (warm1, h1) = spawn_mock_verify_server(false).await;
+    let (warm1, h1) = spawn_mock_verify_server(false, false).await;
     let out1 = dir.join("single_nobase.json");
     run_verify(mk_args(warm1, None, None, out1.clone()))
         .await
@@ -461,6 +455,15 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
     );
     assert_eq!(r1["passed"], json!(true));
     assert_eq!(r1["prefix_contract"]["paired_cold_server"], json!(false));
+    assert_eq!(r1["prefix_contract"]["control_1152"]["prompt_tokens"], 1152);
+    assert_eq!(
+        r1["prefix_contract"]["control_1152"]["full_replay_cached"],
+        1136
+    );
+    assert_eq!(
+        r1["prefix_contract"]["real_qa"][0]["warm"]["finish_reason"],
+        "stop"
+    );
     assert_eq!(
         r1["prefix_contract"]["cold_warm_comparison"],
         json!("unmeasured_no_cold_server")
@@ -476,7 +479,7 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
     h1.abort();
 
     // 2. Single-server --prefix-contract + 1e9 high baseline: must FAIL with 4 regressions & null delta.
-    let (warm2, h2) = spawn_mock_verify_server(false).await;
+    let (warm2, h2) = spawn_mock_verify_server(false, false).await;
     let out2 = dir.join("single_high.json");
     assert!(
         run_verify(mk_args(warm2, None, Some(high_path.clone()), out2.clone()))
@@ -495,8 +498,15 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
     h2.abort();
 
     // 3. Dual-server --prefix-contract + reachable baseline: must PASS with real measured float delta.
-    let (warm3, hw3) = spawn_mock_verify_server(false).await;
-    let (cold3, hc3) = spawn_mock_verify_server(true).await;
+    let (warm3, hw3) = spawn_mock_verify_server(false, true).await;
+    let (cold3, hc3) = spawn_mock_verify_server(true, true).await;
+    assert!(bearer("bad\nkey").is_err());
+    assert!(bearer("").unwrap().is_none());
+    for key in ["", "wrong"] {
+        let mut args = mk_args(warm3.clone(), None, None, dir.join("unauth.json"));
+        args.authorization = bearer(key).unwrap();
+        assert!(run_verify(args).await.is_err());
+    }
     let out3 = dir.join("dual_ok.json");
     run_verify(mk_args(
         warm3,

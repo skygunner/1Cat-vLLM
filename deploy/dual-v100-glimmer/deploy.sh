@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start safely by default. Only an explicit switch may stop a managed server.
+# Start safely by default. An explicit switch stops all onecat serve instances.
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
@@ -14,7 +14,7 @@ esac
 load_profile "$target"
 check_binaries
 check_serve_config
-if [[ ${1-start} != start && -f $PIDFILE ]]; then
+if [[ ${1-start} != start ]]; then
   bash "$HERE/stop-server.sh"
 fi
 exec bash "$HERE/start-server.sh" "$target" --background

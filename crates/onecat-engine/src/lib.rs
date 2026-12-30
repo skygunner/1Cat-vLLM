@@ -6,6 +6,7 @@ pub mod engine;
 pub mod fingerprints;
 #[cfg(test)]
 mod gguf_tokenizer_tests;
+pub mod gpu_telemetry;
 mod pd_decode;
 pub mod pd_disagg;
 pub mod pd_wire;

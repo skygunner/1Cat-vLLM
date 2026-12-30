@@ -1,6 +1,6 @@
 # 1CatRT 2.1.0 Documentation
 
-**1CatRT** pairs the Rust 2024 `onecat` executable with a precompiled CUDA 12.8 backend for V100 (`lib1cat_sm70.so`) or RTX 3090 (`lib1cat_sm86.so`). Both use C ABI `20400`.
+**1CatRT** pairs the Rust 2024 `onecat` executable with a precompiled CUDA 12.8 backend for V100 (`lib1cat_sm70.so`) or RTX 3090 (`lib1cat_sm86.so`). Both use C ABI `20401`.
 
 > Legacy Python/PyTorch V1 (`v1.6.1`) is archived read-only on branch `release/v1.6` and tag `v1.6.1`.
 

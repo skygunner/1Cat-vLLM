@@ -5,10 +5,10 @@
 // Enforces bounded numerical error & task-quality equivalence across FP16 and INT8
 // KV codecs while preserving full prefix-cache hits (1008 / 1072 / 1136) and
 // production throughput (per docs/contributing/1cat-development.md §5):
-//   1. Real-domain single-token probes (1137t, cold=0 vs warm=1008 vs replay>=1136):
+//   1. Real-domain single-token probes (1137t + 1152t control, warm=1008, full replay=1136):
 //      100% top-1 agreement, max |Δlogprob| <= max_prefix_logprob_delta (default 0.02),
 //      replay exactness (<= 1e-4), zero non-finite logprobs.
-//   2. Real multi-token QA tasks (1137t, 64 output tokens, cold=0 vs warm=1008 vs replay):
+//   2. Real multi-token QA tasks (1137t, up to 512 output tokens, cold=0 vs warm=1008 vs replay):
 //      100% full token-ID match + task-quality content pass.
 //   3. Frozen RSI-0060 1077-token fixture (`sha256 = d0999090...`):
 //      - Hard gate: exact SHA-256 match for Qwen tokenization, `cached=1008` warm hit,
@@ -17,8 +17,6 @@
 //        `<= 1e-4`), zero non-finite logprobs, and zero KV leak.
 //      - Separate telemetry: cross-chunk `top1_lp_delta` & `max_shared_lp_delta`.
 
-use std::time::Duration;
-
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
@@ -26,7 +24,26 @@ use crate::verify_prefix_fixture::{
     FROZEN_RSI0060_INT8_SHA256, build_frozen_rsi0060_fixture, sha256_compact_i64_line,
 };
 
+#[path = "verify_prefix_qa.rs"]
+mod qa;
+
 const EXACT_TOL: f64 = 1e-4;
+const CONTROL_LEN: usize = 1152;
+
+// A Glimmer turn ends before the two-token assistant header. Only that exact
+// tokenized suffix can substitute a turn checkpoint for the first replay.
+fn first_replay_hit(ids: &[i64], suffix: &[i64]) -> u64 {
+    // /tokenize can prepend BOS to the standalone suffix as well as the chat.
+    let suffix = match suffix {
+        [bos, rest @ ..] if rest.len() == 3 && ids.first() == Some(bos) => rest,
+        _ => suffix,
+    };
+    if ids.len() == REAL_TARGET_LEN && suffix.len() == 3 && ids.ends_with(suffix) {
+        return ((ids.len() - 2) / 16 * 16) as u64;
+    }
+    EXPECTED_REPLAY_REAL_HIT
+}
+
 const REAL_TARGET_LEN: usize = 1137;
 const PRIME_PREFIX_LEN: usize = 1024;
 const EXPECTED_WARM_HIT: u64 = 1008;
@@ -38,6 +55,7 @@ type QaSpec = (&'static str, &'static str, fn(&str) -> bool);
 
 #[derive(Debug, Clone)]
 pub(crate) struct PrefixContractConfig<'a> {
+    pub(crate) client: &'a reqwest::Client,
     pub(crate) warm_base_url: &'a str,
     pub(crate) cold_base_url: Option<&'a str>,
     pub(crate) model: &'a str,
@@ -52,14 +70,6 @@ pub(crate) struct ProbeOutcome {
     pub(crate) top1_lp: f64,
     pub(crate) top5: Vec<(String, f64)>,
     pub(crate) all_finite: bool,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct QaOutcome {
-    pub(crate) prompt_tokens: u64,
-    pub(crate) cached_tokens: u64,
-    pub(crate) token_ids: Vec<i64>,
-    pub(crate) answer: String,
 }
 
 fn parse_probe_outcome(resp: &Value) -> Result<ProbeOutcome> {
@@ -96,35 +106,6 @@ fn parse_probe_outcome(resp: &Value) -> Result<ProbeOutcome> {
         top1_lp,
         top5,
         all_finite,
-    })
-}
-
-fn parse_qa_outcome(resp: &Value) -> Result<QaOutcome> {
-    let prompt_tokens = resp["usage"]["prompt_tokens"]
-        .as_u64()
-        .context("missing usage.prompt_tokens")?;
-    let cached_tokens = resp["usage"]["prompt_tokens_details"]["cached_tokens"]
-        .as_u64()
-        .unwrap_or(0);
-    let choice = &resp["choices"][0];
-    let ids_arr = choice["token_ids"]
-        .as_array()
-        .context("missing choices[0].token_ids")?;
-    let mut token_ids = Vec::with_capacity(ids_arr.len());
-    for v in ids_arr {
-        token_ids.push(v.as_i64().context("non-integer token_id")?);
-    }
-    let answer = choice["message"]["content"]
-        .as_str()
-        .or_else(|| choice["text"].as_str())
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    Ok(QaOutcome {
-        prompt_tokens,
-        cached_tokens,
-        token_ids,
-        answer,
     })
 }
 
@@ -187,6 +168,7 @@ pub(crate) fn evaluate_real_domain_probe(
     cold: Option<&ProbeOutcome>,
     warm: &ProbeOutcome,
     replay: &ProbeOutcome,
+    expected_replay: u64,
     max_lp_delta: f64,
     fails: &mut Vec<String>,
 ) -> Option<f64> {
@@ -203,8 +185,8 @@ pub(crate) fn evaluate_real_domain_probe(
         &lbl,
         "replay",
         replay.cached_tokens,
-        EXPECTED_REPLAY_REAL_HIT,
-        true,
+        expected_replay,
+        false,
         fails,
     );
     if !warm.all_finite || !replay.all_finite {
@@ -234,57 +216,6 @@ pub(crate) fn evaluate_real_domain_probe(
         ));
     }
     Some(delta)
-}
-
-pub(crate) fn evaluate_qa_task(
-    name: &str,
-    cold: Option<&QaOutcome>,
-    warm: &QaOutcome,
-    replay: &QaOutcome,
-    check_content: fn(&str) -> bool,
-    fails: &mut Vec<String>,
-) {
-    let lbl = format!("prefix/qa/{name}");
-    check_hit(
-        &lbl,
-        "warm",
-        warm.cached_tokens,
-        EXPECTED_WARM_HIT,
-        false,
-        fails,
-    );
-    check_hit(
-        &lbl,
-        "replay",
-        replay.cached_tokens,
-        EXPECTED_REPLAY_REAL_HIT,
-        true,
-        fails,
-    );
-    if warm.token_ids.is_empty() || warm.token_ids != replay.token_ids {
-        fails.push(format!("{lbl}: warm vs replay token_ids mismatch"));
-    }
-    if !check_content(&warm.answer) {
-        fails.push(format!(
-            "{lbl}: warm answer failed content check: {:?}",
-            warm.answer
-        ));
-    }
-    if let Some(c) = cold {
-        check_hit(&lbl, "cold", c.cached_tokens, 0, false, fails);
-        if c.token_ids != warm.token_ids {
-            fails.push(format!(
-                "{lbl}: cold vs warm token_ids mismatch ({:?} vs {:?})",
-                c.answer, warm.answer
-            ));
-        }
-        if !check_content(&c.answer) {
-            fails.push(format!(
-                "{lbl}: cold answer failed content check: {:?}",
-                c.answer
-            ));
-        }
-    }
 }
 
 pub(crate) fn evaluate_synthetic_fixture(
@@ -424,7 +355,7 @@ async fn build_exact_len_chat(
             "model": model,
             "temperature": 0.0,
             "seed": 42,
-            "max_tokens": 64,
+            "max_tokens": 512,
             "return_token_ids": true,
             "chat_template_kwargs": {"enable_thinking": false},
             "messages": [{"role": "user", "content": content}]
@@ -438,6 +369,10 @@ async fn build_exact_len_chat(
             let arr = tok["tokens"]
                 .as_array()
                 .context("missing tokenize.tokens")?;
+            ensure!(
+                arr.len() == count,
+                "tokenize.count differs from tokens length"
+            );
             let mut ids = Vec::with_capacity(arr.len());
             for v in arr {
                 ids.push(v.as_i64().context("non-integer token")?);
@@ -533,10 +468,9 @@ pub(crate) async fn run_prefix_numerical_contract(
     );
     let warm_base = cfg.warm_base_url.trim_end_matches('/');
     let cold_base = cfg.cold_base_url.map(|u| u.trim_end_matches('/'));
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(180))
-        .build()?;
+    let client = cfg.client;
 
+    let suffix = tokenize_prompt_ids(client, warm_base, "<|eot|><|start|>assistant").await?;
     let domain_specs = [
         (
             "geo",
@@ -560,134 +494,110 @@ pub(crate) async fn run_prefix_numerical_contract(
             "Calculate 19 times 24 plus 73. Answer with digits only.",
         ),
     ];
+    let mut control = None;
     let mut domain_rows = Vec::with_capacity(domain_specs.len());
     let mut real_lp_deltas = Vec::with_capacity(domain_specs.len());
-    for (idx, (name, instr)) in domain_specs.iter().enumerate() {
-        let (_, tokens) = build_exact_len_chat(
-            &client,
-            warm_base,
-            cfg.model,
-            name,
-            idx + 1,
-            instr,
-            REAL_TARGET_LEN,
-        )
-        .await?;
+    for (idx, (name, instr)) in domain_specs
+        .into_iter()
+        .chain([("control_1152", "Name the capital of France.")])
+        .enumerate()
+    {
+        let target = if idx == domain_specs.len() {
+            CONTROL_LEN
+        } else {
+            REAL_TARGET_LEN
+        };
+        let (_, tokens) =
+            build_exact_len_chat(client, warm_base, cfg.model, name, idx + 1, instr, target)
+                .await?;
         let cold = match cold_base {
-            Some(cb) => Some(run_probe_completion(&client, cb, cfg.model, &tokens).await?),
+            Some(cb) => Some(run_probe_completion(client, cb, cfg.model, &tokens).await?),
             None => None,
         };
-        prime_prefix(&client, warm_base, cfg.model, &tokens[..PRIME_PREFIX_LEN]).await?;
-        let warm = run_probe_completion(&client, warm_base, cfg.model, &tokens).await?;
-        let replay = run_probe_completion(&client, warm_base, cfg.model, &tokens).await?;
+        prime_prefix(client, warm_base, cfg.model, &tokens[..PRIME_PREFIX_LEN]).await?;
+        let warm = run_probe_completion(client, warm_base, cfg.model, &tokens).await?;
+        let replay = run_probe_completion(client, warm_base, cfg.model, &tokens).await?;
+        let expected = first_replay_hit(&tokens, &suffix);
+        let full = if expected < EXPECTED_REPLAY_REAL_HIT {
+            Some(run_probe_completion(client, warm_base, cfg.model, &tokens).await?)
+        } else {
+            None
+        };
+        for probe in [Some(&warm), Some(&replay), cold.as_ref(), full.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            ensure!(
+                probe.prompt_tokens == target as u64,
+                "prefix/domain/{name}: unexpected prompt length {}",
+                probe.prompt_tokens
+            );
+        }
+        if let Some(last) = &full {
+            evaluate_real_domain_probe(
+                &format!("{name}/full"),
+                None,
+                &warm,
+                last,
+                EXPECTED_REPLAY_REAL_HIT,
+                cfg.max_logprob_delta,
+                fails,
+            );
+        }
         let delta = evaluate_real_domain_probe(
             name,
             cold.as_ref(),
             &warm,
             &replay,
+            expected,
             cfg.max_logprob_delta,
             fails,
         );
         real_lp_deltas.push(delta);
-        domain_rows.push(json!({
+        let row = json!({
+            "prompt_tokens": target, "expected_replay_cached":expected,
+            "full_replay_cached":full.as_ref().unwrap_or(&replay).cached_tokens,
             "name": name,
             "cold_id": cold.as_ref().map(|c| c.top1_id),
             "warm_id": warm.top1_id,
             "warm_cached": warm.cached_tokens,
             "replay_cached": replay.cached_tokens,
             "lp_delta": delta,
-        }));
+        });
+        if target == CONTROL_LEN {
+            control = Some(row)
+        } else {
+            domain_rows.push(row)
+        }
     }
 
-    let qa_specs: [QaSpec; 4] = [
-        (
-            "json",
-            r#"Emit exactly this one line without a code fence or commentary. {"status":"ok","code":200,"tag":"COBALT-91"}"#,
-            |s| s.contains("\"COBALT-91\"") && s.contains("200"),
-        ),
-        (
-            "arithmetic",
-            "Compute 19 times 24 plus 73. Reply ONLY with the final decimal number, without any explanation.",
-            |s| s.trim() == "529",
-        ),
-        (
-            "fact",
-            "Copy exactly the identifier in brackets and omit the brackets. [ORION-7742]",
-            |s| s.contains("ORION-7742"),
-        ),
-        (
-            "query",
-            "Write a SQL SELECT to count rows from orders where amount exceeds 100. Return SQL only.",
-            |s| {
-                let u = s.to_ascii_uppercase();
-                u.contains("SELECT")
-                    && u.contains("COUNT")
-                    && u.contains("ORDERS")
-                    && u.contains("100")
-            },
-        ),
-    ];
-    let mut qa_rows = Vec::with_capacity(qa_specs.len());
-    for (idx, (name, instr, checker)) in qa_specs.iter().enumerate() {
-        let (chat, tokens) = build_exact_len_chat(
-            &client,
-            warm_base,
-            cfg.model,
-            name,
-            idx + 11,
-            instr,
-            REAL_TARGET_LEN,
-        )
-        .await?;
-        let cold = match cold_base {
-            Some(cb) => {
-                let resp = post_json(&client, &format!("{cb}/v1/chat/completions"), &chat).await?;
-                Some(parse_qa_outcome(&resp)?)
-            }
-            None => None,
-        };
-        prime_prefix(&client, warm_base, cfg.model, &tokens[..PRIME_PREFIX_LEN]).await?;
-        let warm_resp =
-            post_json(&client, &format!("{warm_base}/v1/chat/completions"), &chat).await?;
-        let warm = parse_qa_outcome(&warm_resp)?;
-        let replay_resp =
-            post_json(&client, &format!("{warm_base}/v1/chat/completions"), &chat).await?;
-        let replay = parse_qa_outcome(&replay_resp)?;
-        evaluate_qa_task(name, cold.as_ref(), &warm, &replay, *checker, fails);
-        qa_rows.push(json!({
-            "name": name,
-            "warm_cached": warm.cached_tokens,
-            "replay_cached": replay.cached_tokens,
-            "same_ids": cold.as_ref().map(|c| c.token_ids == warm.token_ids),
-            "answer": warm.answer,
-        }));
-    }
+    let qa_rows = qa::run(cfg, warm_base, cold_base, &suffix, fails).await?;
 
     // Frozen RSI-0060 1077-token fixture (`sha256 = d0999090...` on Qwen tokenizers):
     // gates exact SHA-256, cross-chunk top-1 agreement (`0` vs `1008`), replay (`1072`),
     // and same-chunk-grid exactness (`0` vs `1024`).
     let seed = tokenize_prompt_ids(
-        &client,
+        client,
         warm_base,
         "The quick brown fox jumps over the lazy dog. ",
     )
     .await?;
-    let pre_cross_ids = tokenize_prompt_ids(&client, warm_base, "Sample 3 context: ").await?;
+    let pre_cross_ids = tokenize_prompt_ids(client, warm_base, "Sample 3 context: ").await?;
     let (synth_cross, is_frozen_rsi0060) = build_frozen_rsi0060_fixture(&pre_cross_ids, &seed);
     let synth_cross_sha = sha256_compact_i64_line(&synth_cross);
     let synth_cold = match cold_base {
-        Some(cb) => Some(run_probe_completion(&client, cb, cfg.model, &synth_cross).await?),
+        Some(cb) => Some(run_probe_completion(client, cb, cfg.model, &synth_cross).await?),
         None => None,
     };
     prime_prefix(
-        &client,
+        client,
         warm_base,
         cfg.model,
         &synth_cross[..PRIME_PREFIX_LEN],
     )
     .await?;
-    let synth_warm = run_probe_completion(&client, warm_base, cfg.model, &synth_cross).await?;
-    let synth_replay = run_probe_completion(&client, warm_base, cfg.model, &synth_cross).await?;
+    let synth_warm = run_probe_completion(client, warm_base, cfg.model, &synth_cross).await?;
+    let synth_replay = run_probe_completion(client, warm_base, cfg.model, &synth_cross).await?;
     let synth_report = evaluate_synthetic_fixture(
         "prefix/synthetic/rsi0060_frozen_1008",
         &synth_cross_sha,
@@ -699,14 +609,13 @@ pub(crate) async fn run_prefix_numerical_contract(
     );
 
     let same_chunk_report = if let Some(cb) = cold_base {
-        let pre_aligned_ids =
-            tokenize_prompt_ids(&client, warm_base, "Sample 31 context: ").await?;
+        let pre_aligned_ids = tokenize_prompt_ids(client, warm_base, "Sample 31 context: ").await?;
         let (synth_aligned, _) = build_frozen_rsi0060_fixture(&pre_aligned_ids, &seed);
         let synth_aligned_sha = sha256_compact_i64_line(&synth_aligned);
-        let aligned_cold = run_probe_completion(&client, cb, cfg.model, &synth_aligned).await?;
-        prime_prefix(&client, warm_base, cfg.model, &synth_aligned[..1040]).await?;
+        let aligned_cold = run_probe_completion(client, cb, cfg.model, &synth_aligned).await?;
+        prime_prefix(client, warm_base, cfg.model, &synth_aligned[..1040]).await?;
         let aligned_warm =
-            run_probe_completion(&client, warm_base, cfg.model, &synth_aligned).await?;
+            run_probe_completion(client, warm_base, cfg.model, &synth_aligned).await?;
         let max_diff = evaluate_same_chunk_exact(
             "prefix/same_chunk_grid/1024_sample31",
             &aligned_cold,
@@ -755,6 +664,7 @@ pub(crate) async fn run_prefix_numerical_contract(
         "max_allowed_real_lp_delta": cfg.max_logprob_delta,
         "observed_max_real_lp_delta": max_real_lp_delta,
         "real_domains": domain_rows,
+        "control_1152": control,
         "real_qa": qa_rows,
         "same_chunk_grid_exact": same_chunk_report,
         "synthetic_fixture": synth_report,

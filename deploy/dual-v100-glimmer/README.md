@@ -126,7 +126,7 @@ bash "$d/check-health.sh"
 ```
 
 For foreground operation choose one of the following commands. Append
-`--background` for PID-managed startup.
+`--background` to run under `nohup` and wait for readiness.
 
 ```bash
 bash deploy/dual-v100-glimmer/start-server.sh phase2-prefill-128k
@@ -149,9 +149,9 @@ bash deploy/dual-v100-glimmer/deploy.sh rollback  # Phase 1 production-192k
 bash deploy/dual-v100-glimmer/deploy.sh restore   # Phase 2 phase2-prefill-192k
 ```
 
-The switch checks the target files before stopping the recorded background
-process. It keeps the same binary and config.env. For a foreground server,
-stop it in its terminal first. If startup fails, inspect the plan and serve
+Both switches check the target files, then run `stop-server.sh` to stop **all**
+`onecat serve` instances before starting the selected profile. They keep the same
+binary and config.env. If startup fails, inspect the plan and serve
 logs in `LOG_DIR` and run the opposite command. A switch selects that run only.
 Future launches without a profile use `phase2-prefill-192k`. See the
 [P12 rollback notes](REPORT-PHASE12-ACCEPTANCE.md#production-rollout) for the
@@ -217,12 +217,19 @@ For streamed usage, set `stream_options.include_usage` to `true`.
 
 ## Endpoint and shutdown
 
-Stop the managed background service with `bash deploy/dual-v100-glimmer/stop-server.sh`.
+Run `bash deploy/dual-v100-glimmer/stop-server.sh` to stop **all** visible
+`onecat serve` instances on this host, including foreground and externally
+started servers. The script uses `pgrep` and Linux `/proc`, sends SIGTERM and
+waits up to 45 seconds for the group (30 seconds to drain and 15 for cleanup). It succeeds if none are running. It reports
+permission failures or a timeout. Other subcommands such as `onecat bench`
+keep running. An external supervisor may restart its servers.
 
 All profiles read `SERVE_HOST`, `SERVE_PORT` and `ONECAT_API_KEY` from
 the Git-ignored `config.env` next to the launcher. Keep it mode 0600.
 The template defaults to loopback on port 8080. The launcher checks the
-port before loading the model. To accept IPv4 network
+port before loading the model. Background startup checks that the child stays
+alive and owns the listening socket when `/ready` succeeds. If it exits early,
+the launcher prints the exit status and the end of the server log. To accept IPv4 network
 clients set `SERVE_HOST=0.0.0.0` and supply a private `ONECAT_API_KEY`.
 Restart after edits. Stop the old service before changing its address.
 The launcher refuses a network bind without a key or a binary that
@@ -279,13 +286,27 @@ Do not commit packs, logs, or `config.env`.
 Select two GPUs by `nvidia-smi` index or GPU UUID in `CUDA_VISIBLE_DEVICES`
 (default `0,1`). The launcher passes their UUIDs to CUDA in that order.
 Both 16 GB V100s need at least 15,000 MiB free and a power limit of 150 W or more.
-The launcher reads the limits without changing them. Published benchmarks
-used 250 W. It also checks NVLink, idle GPUs, free VRAM, port availability,
-model files and planner preflight.
+The launcher reads the limits without changing them. It also checks NVLink,
+idle GPUs, free VRAM, port availability, model files and planner preflight.
 It never silently clamps context: if the strict in-server plan rejects the
 profile, the server exits with the planner error.
 
 ## Monitoring / benchmarks
+
+Use **250 W per V100** for performance acceptance, including D128 and Nightly.
+Keep both cards dedicated and set the same CUDA device order and visibility for
+Verify as for the server. Pass `--tp 2` for this profile. During the workload,
+`onecat verify` checks each selected card for a stable power limit, zero
+uncorrected ECC errors and a median SM clock of at least **1,350 MHz** across
+at least three samples with nonzero GPU utilization. A power limit of 250 W
+does not guarantee that clock. Keep the D128 speedup gates and the default 3%
+regression tolerance. Supply the corresponding baseline for a regression test.
+
+For Glimmer, `verify --prefix-contract` checks the 1,137-token turn replay
+(1,008 → 1,120 → 1,136) and a 1,152-token control (1,008 → 1,136).
+QA allows 512 output tokens and still requires a complete, correct answer and
+matching token IDs. Add `--cold-base-url` with an independent cold endpoint
+to measure cold vs warm drift. Both URLs receive the configured API key.
 
 ```bash
 bash deploy/dual-v100-glimmer/monitor-gpu.sh 600 /path/gpu.csv   # 1s CSV poll

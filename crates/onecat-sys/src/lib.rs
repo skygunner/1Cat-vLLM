@@ -7,6 +7,7 @@ pub mod ffi;
 pub(crate) mod loader;
 #[cfg(target_os = "linux")]
 pub use loader::loaded_backend_file;
+pub use loader::{check_backend_file, verify_device_backend};
 pub mod os;
 
 use std::ffi::{CStr, CString, c_void};

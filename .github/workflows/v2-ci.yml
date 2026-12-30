@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+      - dev
       - feat/v2.*
       - release/v2.*
   pull_request:
@@ -21,13 +22,13 @@ permissions:
 
 jobs:
   hygiene-and-fmt:
-    name: Hygiene (20/20), Rust Fmt & Clippy
+    name: Source hygiene, Rust Fmt & Clippy
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run 1Cat V2 source hygiene gate (20/20)
+      - name: Run V2 source and FFI checks
         run: bash tools/v2/check_v2_hygiene.sh --check-source .
 
       - name: Verify zero tracked Python files in repository

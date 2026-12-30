@@ -19,6 +19,7 @@ pub(crate) struct VerifyArgs {
     pub(crate) models_root: Option<PathBuf>,
     pub(crate) packs_root: Option<PathBuf>,
     pub(crate) base_url: Option<String>,
+    pub(crate) authorization: Option<reqwest::header::HeaderValue>,
     pub(crate) cold_base_url: Option<String>,
     pub(crate) model: Option<String>,
     pub(crate) baseline_json: Option<PathBuf>,
@@ -33,14 +34,8 @@ pub(crate) struct VerifyArgs {
     pub(crate) json_out: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct GpuHygieneRow {
-    pub(crate) index: i32,
-    pub(crate) name: String,
-    pub(crate) sm_mhz: i32,
-    pub(crate) ecc: Option<u64>,
-    pub(crate) mem_used_mib: i64,
-}
+#[path = "verify_hardware.rs"]
+mod hardware;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BenchMetricRow {
@@ -69,66 +64,7 @@ pub(crate) struct BenchGateThresholds {
     pub(crate) max_regression_pct: f64,
 }
 
-pub(crate) fn parse_nvidia_smi_csv(
-    csv: &str,
-    buses: &[String],
-    min_sm_mhz: i32,
-) -> (Vec<GpuHygieneRow>, Vec<String>) {
-    let mut gpus = Vec::new();
-    let mut violations = Vec::new();
-    for line in csv.lines().filter(|l| !l.trim().is_empty()) {
-        let Some((bus, counters)) = line.split_once(',') else {
-            violations.push(format!("Malformed nvidia-smi record: {line}"));
-            continue;
-        };
-        // NVML prints eight domain digits, CUDA normally prints four.
-        let bus = bus.trim().trim_start_matches('0');
-        if !buses
-            .iter()
-            .any(|id| id.trim_start_matches('0').eq_ignore_ascii_case(bus))
-        {
-            continue;
-        }
-        let p: Vec<&str> = counters.split(',').map(str::trim).collect();
-        if p.len() != 5 {
-            violations.push(format!("Malformed nvidia-smi record: {line}"));
-            continue;
-        }
-        let (Ok(index), Ok(sm_mhz), Ok(mem_used_mib)) = (p[0].parse(), p[2].parse(), p[4].parse())
-        else {
-            violations.push(format!("Invalid nvidia-smi counters: {line}"));
-            continue;
-        };
-        let ecc = p[3].parse::<u64>().ok();
-        match ecc {
-            Some(0) => (),
-            Some(n) => violations.push(format!("GPU {index} uncorrected ECC errors = {n}")),
-            None => violations.push(format!("GPU {index} uncorrected ECC count unavailable")),
-        }
-        if sm_mhz < min_sm_mhz {
-            violations.push(format!(
-                "GPU {index} SM clock {sm_mhz} MHz < {min_sm_mhz} MHz"
-            ));
-        }
-        gpus.push(GpuHygieneRow {
-            index,
-            name: p[1].to_string(),
-            sm_mhz,
-            ecc,
-            mem_used_mib,
-        });
-    }
-    if gpus.is_empty() || gpus.len() != buses.len() {
-        violations.push(format!(
-            "Found {} of {} selected GPU records",
-            gpus.len(),
-            buses.len()
-        ));
-    }
-    (gpus, violations)
-}
-
-fn check_hardware_hygiene(args: &VerifyArgs) -> Result<(Value, Vec<String>)> {
+fn selected_buses(args: &VerifyArgs) -> Result<Vec<String>> {
     let count = if args.base_url.is_none() {
         let name = args
             .model
@@ -146,36 +82,10 @@ fn check_hardware_hygiene(args: &VerifyArgs) -> Result<(Value, Vec<String>)> {
         usize::try_from(onecat_ops::device_count()?)?
     };
     ensure!(count > 0, "no CUDA devices selected");
-    let buses = (0..i32::try_from(count)?)
+    (0..i32::try_from(count)?)
         .map(onecat_ops::runtime::cuda_pci_bus_id)
-        .collect::<Result<Vec<_>, _>>()?;
-    let out = Command::new("nvidia-smi")
-        .args([
-            "--query-gpu=pci.bus_id,index,name,clocks.sm,ecc.errors.uncorrected.volatile.total,memory.used",
-            "--format=csv,noheader,nounits",
-        ])
-        .output()
-        .context("failed to execute nvidia-smi")?;
-    if !out.status.success() {
-        bail!(
-            "nvidia-smi exited with {}: {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    let (gpus, violations) = parse_nvidia_smi_csv(
-        &String::from_utf8_lossy(&out.stdout),
-        &buses,
-        args.min_sm_mhz,
-    );
-    let gpu_vals: Vec<Value> = gpus
-        .iter()
-        .map(|g| json!({"index": g.index, "name": g.name, "sm_mhz": g.sm_mhz, "ecc": g.ecc, "mem_used_mib": g.mem_used_mib}))
-        .collect();
-    Ok((
-        json!({"gpus": gpu_vals, "violations": violations, "ok": violations.is_empty()}),
-        violations,
-    ))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
 }
 
 pub(crate) fn parse_bench_output(stdout: &str) -> ParsedBenchReport {
@@ -344,16 +254,25 @@ fn check_answer(resp: &Value, model: &str, expected: &Value) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn bearer(key: &str) -> Result<Option<reqwest::header::HeaderValue>> {
+    if key.is_empty() {
+        return Ok(None);
+    }
+    ensure!(!key.contains(char::is_whitespace), "invalid ONECAT_API_KEY");
+    let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
+        .context("invalid ONECAT_API_KEY")?;
+    value.set_sensitive(true);
+    Ok(Some(value))
+}
+
 async fn run_http_golden_suite(
+    client: &reqwest::Client,
     base_url: &str,
     model: &str,
     budget: f64,
     fails: &mut Vec<String>,
 ) -> Result<Value> {
     let base = base_url.trim_end_matches('/');
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(180))
-        .build()?;
     let health: Value = client
         .get(format!("{base}/health"))
         .timeout(Duration::from_secs(10))
@@ -612,25 +531,61 @@ async fn verify(
                 .with_context(|| format!("invalid baseline {}", path.display()))
         })
         .transpose()?;
-    if !args.skip_hw_check {
-        let (hw, hw_fails) = check_hardware_hygiene(args)?;
-        report.insert("hardware".into(), hw);
-        fails.extend(hw_fails);
+    ensure!(args.min_sm_mhz >= 0, "--min-sm-mhz must be nonnegative");
+    if args.skip_hw_check {
+        return run_workload(args, baseline.as_ref(), report, fails).await;
     }
+    let buses = selected_buses(args)?;
+    let min_mhz = args.min_sm_mhz;
+    let (stop, rx) = std::sync::mpsc::channel();
+    let sampler =
+        std::thread::Builder::new().spawn(move || hardware::monitor(buses, min_mhz, rx))?;
+    let result = run_workload(args, baseline.as_ref(), report, fails).await;
+    drop(stop);
+    match sampler
+        .join()
+        .map_err(|_| anyhow::anyhow!("GPU sampler panicked"))?
+    {
+        Ok((hw, violations)) => {
+            report.insert("hardware".into(), hw);
+            fails.extend(violations);
+        }
+        Err(err) => fails.push(format!("hardware sampling: {err:#}")),
+    }
+    result
+}
+
+async fn run_workload(
+    args: &VerifyArgs,
+    baseline: Option<&Value>,
+    report: &mut serde_json::Map<String, Value>,
+    fails: &mut Vec<String>,
+) -> Result<()> {
     if let Some(ref base_url) = args.base_url {
         let model = args
             .model
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("--model is required with --base-url"))?;
-        if let Some(base) = baseline.as_ref() {
+        if let Some(base) = baseline {
             validate_http_baseline(base)?;
         }
+        let mut headers = reqwest::header::HeaderMap::new();
+        if let Some(value) = &args.authorization {
+            headers.insert(reqwest::header::AUTHORIZATION, value.clone());
+        }
+        // Only the explicitly named warm and cold servers may receive credentials.
+        let client = reqwest::Client::builder()
+            .default_headers(headers)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(180))
+            .build()?;
         if !args.prefix_contract || baseline.is_some() {
-            let suite = run_http_golden_suite(base_url, model, args.max_ready_s, fails).await?;
+            let suite =
+                run_http_golden_suite(&client, base_url, model, args.max_ready_s, fails).await?;
             if !suite["all_quality_passed"].as_bool().unwrap_or(false) {
                 fails.push("One or more golden quality cases FAILED".into());
             }
-            if let Some(base) = baseline.as_ref() {
+            if let Some(base) = baseline {
                 let checks = check_http_baseline(&suite, base, args.max_regression_pct, fails);
                 report.insert("baseline_checks".into(), json!(checks));
             }
@@ -639,6 +594,7 @@ async fn verify(
         if args.prefix_contract {
             let prefix = crate::verify_prefix::run_prefix_numerical_contract(
                 &crate::verify_prefix::PrefixContractConfig {
+                    client: &client,
                     warm_base_url: base_url,
                     cold_base_url: args.cold_base_url.as_deref(),
                     model,
@@ -650,10 +606,7 @@ async fn verify(
             report.insert("prefix_contract".into(), prefix);
         }
     } else {
-        report.insert(
-            "bench".into(),
-            run_bench_matrix(args, baseline.as_ref(), fails)?,
-        );
+        report.insert("bench".into(), run_bench_matrix(args, baseline, fails)?);
     }
     Ok(())
 }

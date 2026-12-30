@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: LicenseRef-MITNC-1.0
 # Copyright (c) 2025-2026 1CatAI and contributors
-# 1CatRT 2.0.0 — 20-Gate Zero-Torch / Zero-Python / Zero-Getenv / Anti-Rot Hygiene Gate.
+# 1CatRT source, ELF dependency and backend export checks.
 set -euo pipefail
 export LC_ALL=C
 
@@ -13,7 +13,7 @@ for arg in "$@"; do
     --strict-fmt)
       STRICT_FMT=1
       ;;
-    --check-source|--check-elf|--all)
+    --check-source|--check-elf|--check-exports|--all)
       if [ -z "$MODE" ]; then
         MODE="$arg"
       else
@@ -767,9 +767,13 @@ check_elf() {
 case "$MODE" in
   --check-source) check_source "$TARGET" ;;
   --check-elf)    check_elf "$TARGET" ;;
+  --check-exports)
+    [[ -d $TARGET/csrc/core/include/onecat && -f $BUILD_TARGET/lib1cat_sm70.so ]] || { echo 'missing headers or staged SM70 library' >&2; exit 1; }
+    command -v nm >/dev/null || { echo 'nm required for export validation' >&2; exit 1; }
+    check_backend_symbols "$TARGET" "$BUILD_TARGET" ;;
   --all)          check_source "$TARGET" ; check_elf "$BUILD_TARGET" ; check_backend_symbols "$TARGET" "$BUILD_TARGET" ;;
   *)
-    echo "Usage: $0 [--check-source <repo_root> [--strict-fmt] | --check-elf <build_dir> | --all <repo_root> <build_dir> [--strict-fmt]]" >&2
+    echo "Usage: $0 [--check-source <repo_root> [--strict-fmt] | --check-elf <build_dir> | --check-exports <repo_root> <lib_dir> | --all <repo_root> <build_dir> [--strict-fmt]]" >&2
     exit 2
     ;;
 esac

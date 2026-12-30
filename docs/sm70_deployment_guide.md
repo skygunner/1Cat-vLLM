@@ -174,17 +174,23 @@ onecat router \
 `docker/Dockerfile.v2` 构建零 PyTorch、零 Python 的极简 CUDA 12.8 运行时镜像：
 
 ```bash
-docker build -f docker/Dockerfile.v2 -t 1catrt:2.0.0 .
+docker build -f docker/Dockerfile.v2 -t 1catrt:local .
+
+# 预先通过私有环境导出密钥，避免把值写进命令行。
+: "${ONECAT_API_KEY:?请先导出 ONECAT_API_KEY}"
 
 docker run --gpus all --ipc=host \
   -p 8080:8080 \
+  -e ONECAT_API_KEY -e ONECAT_HARDENED \
   -v /path/to/models:/models:ro \
   -v /path/to/onecat-cache:/var/cache/onecat \
-  1catrt:2.0.0 \
+  1catrt:local \
   serve --model /models/Qwen3.8-27B-QUASAR-NVFP4 --tp 4 --mtp-steps 4 --port 8080
 ```
 
 ---
+
+镜像健康检查使用容器内的 `ONECAT_API_KEY` 访问 8080 端口的 `/health`，兼容标准模式和 Hardened。修改服务端口时也要同步覆盖容器健康检查。
 
 ## 六、服务接口、安全加固与验收
 
@@ -227,10 +233,16 @@ docker run --gpus all --ipc=host \
 
 ### 上线前验收与基准测试
 
+V100 正式性能验收统一使用每卡 **250 W**。普通服务的启动条件保持不变。运行 `tools/v2/nightly_v100.sh` 前，核对选卡顺序、TP 和两份基线。固定宽度基准与 HTTP 四题分别验收，默认回退容差仍为 3%。`--smoke` 不比较性能基线。
+
+`onecat verify` 在负载运行期间按 PCI 地址匹配本机 CUDA 设备。HTTP 模式请与服务使用相同的 `CUDA_VISIBLE_DEVICES` 和 `--tp`，省略 TP 时检查全部可见卡。每卡至少需要 3 个利用率大于零的样本，SM 时钟中位数默认须达到 **1,350 MHz**。在 JSON 的 `hardware.gpus` 中查看样本数、中位数、功率上限和不可纠正 ECC 计数。`--min-sm-mhz 0` 仅关闭频率判定，功率和 ECC 检查仍然生效。验收工具不会调整显卡设置。
+
+HTTP 验收会读取 `ONECAT_API_KEY`，并把同一凭据发往显式指定的 `--base-url` 和 `--cold-base-url`。仅配置可信地址，跨主机时使用 HTTPS。客户端不跟随重定向。纯远程验收可加 `--skip-hw-check` 跳过本机硬件检查。
+
 ```bash
 # Track A（关闭动态草稿宽度，固定 K 测真实 ms/round）
 onecat bench --model /path/to/models/Qwen3.8-27B-QUASAR-NVFP4 --tp 4 --concurrency 1 --no-spec-dynamic
 
-# 在线 HTTP 冒烟与基线回归验收
-onecat verify --base-url http://127.0.0.1:8080 --model <served-name> --json-out verify.json
+# 在线 HTTP 冒烟。回归验收另加 --baseline-json 和对应的 HTTP 基线文件
+onecat verify --base-url http://127.0.0.1:8080 --model "$SERVED_NAME" --json-out verify.json
 ```

@@ -32,7 +32,7 @@ use super::types::{EngineStats, SharedState};
 const STATS_PUBLISH_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Validates CUDA compute capability range for SM-gated backends (`min_sm == max_sm == 0` skips).
-pub(super) fn validate_backend_sm_range(
+pub fn validate_backend_sm_range(
     backend_info: &BackendInfo,
     devices: &[i32],
     hw_infos: &[DeviceInfo],

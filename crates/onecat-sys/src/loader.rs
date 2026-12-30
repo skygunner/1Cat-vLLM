@@ -35,7 +35,7 @@ unsafe impl Sync for BackendHandle {}
 
 static BACKEND: OnceLock<std::result::Result<BackendHandle, String>> = OnceLock::new();
 
-fn detect_cuda_sm_lib() -> Option<&'static str> {
+fn detect_cuda_sm_lib(ordinal: i32) -> Option<&'static str> {
     #[cfg(target_os = "linux")]
     unsafe {
         type CuInitFn = unsafe extern "C" fn(u32) -> c_int;
@@ -78,7 +78,7 @@ fn detect_cuda_sm_lib() -> Option<&'static str> {
                 let mut minor: c_int = 0;
                 // CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75, MINOR = 76
                 if init(0) == 0
-                    && dev_get(&mut dev, 0) == 0
+                    && dev_get(&mut dev, ordinal) == 0
                     && get_attr(&mut major, 75, dev) == 0
                     && get_attr(&mut minor, 76, dev) == 0
                 {
@@ -122,14 +122,14 @@ fn detect_accel_lib() -> Option<&'static str> {
     None
 }
 
-fn candidate_library_paths() -> Vec<PathBuf> {
+fn candidate_library_paths(ordinal: i32) -> Vec<PathBuf> {
     let mut out = Vec::new();
 
     if let Some(explicit) = std::env::var_os("ONECAT_BACKEND_LIB").filter(|v| !v.is_empty()) {
         push_unique(&mut out, PathBuf::from(explicit));
     }
 
-    let detected = detect_cuda_sm_lib().or_else(detect_accel_lib);
+    let detected = detect_cuda_sm_lib(ordinal).or_else(detect_accel_lib);
     let mut lib_names: Vec<&'static str> = Vec::new();
     if let Some(lib) = detected {
         lib_names.push(lib);
@@ -229,8 +229,7 @@ fn candidate_library_paths() -> Vec<PathBuf> {
     out
 }
 
-fn load_backend() -> std::result::Result<BackendHandle, String> {
-    let candidates = candidate_library_paths();
+fn load_backend(candidates: Vec<PathBuf>) -> std::result::Result<BackendHandle, String> {
     let mut errors = Vec::new();
 
     for cand in candidates {
@@ -277,9 +276,28 @@ fn load_backend() -> std::result::Result<BackendHandle, String> {
     ))
 }
 
+/// Initialize the process-wide plugin before any FFI symbol is resolved.
+pub fn verify_device_backend(devices: &[i32]) -> crate::Result<u32> {
+    let ordinal = devices.first().copied().unwrap_or(0);
+    BACKEND.get_or_init(|| load_backend(candidate_library_paths(ordinal)));
+    crate::verify_abi_version()
+}
+
+/// Release checks must never consult the driver or fall back to a host plugin.
+pub fn check_backend_file(path: &Path) -> crate::Result<crate::BackendInfo> {
+    let file = path
+        .canonicalize()
+        .map_err(|e| crate::OnecatError::InvalidArg(e.to_string()))?;
+    BACKEND
+        .set(load_backend(vec![file]))
+        .map_err(|_| crate::OnecatError::InvalidArg("backend already initialized".into()))?;
+    crate::verify_abi_version()?;
+    crate::query_backend_info()
+}
+
 fn backend() -> std::result::Result<&'static BackendHandle, &'static str> {
     BACKEND
-        .get_or_init(load_backend)
+        .get_or_init(|| load_backend(candidate_library_paths(0)))
         .as_ref()
         .map_err(String::as_str)
 }

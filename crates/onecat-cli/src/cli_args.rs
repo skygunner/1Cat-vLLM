@@ -356,6 +356,10 @@ pub(crate) enum Commands {
         shard_dflash2_conv: bool,
     },
 
+    /// Check the staged SM70 release plugin without probing hardware.
+    #[command(hide = true)]
+    CheckBackend { library: PathBuf },
+
     /// Audit compiled SM70 CUDA library via `cuobjdump` for zero local/stack spill & register caps.
     AuditPtx {
         artifact: PathBuf,
@@ -372,6 +376,7 @@ pub(crate) enum Commands {
     },
 
     /// Run HTTP quality checks or a local bench. Supply --baseline-json to check regressions.
+    /// HTTP sends ONECAT_API_KEY to both explicitly supplied server URLs. Use trusted URLs only.
     Verify {
         #[arg(long)]
         binary: Option<PathBuf>,
@@ -394,7 +399,8 @@ pub(crate) enum Commands {
         max_regression_pct: f64,
         #[arg(long, default_value_t = 20.0)]
         max_ready_s: f64,
-        #[arg(long, default_value_t = 1500)]
+        /// Minimum median active SM clock (MHz). Zero disables only the clock check.
+        #[arg(long, default_value_t = 1350)]
         min_sm_mhz: i32,
         #[arg(long)]
         tp: Option<usize>,
@@ -403,7 +409,7 @@ pub(crate) enum Commands {
         /// Forward fixed speculative width to the local bench process.
         #[arg(long, conflicts_with = "base_url")]
         no_spec_dynamic: bool,
-        /// Run the normal-path prefix-cache numerical contract (preserving 1008/1072/1136 hits).
+        /// Check warm, turn-boundary and full prefix replays, including a 1152-token control.
         #[arg(long, requires = "base_url")]
         prefix_contract: bool,
         /// Max allowed |Δlogprob| on real-domain cold-vs-warm probes under `--prefix-contract`.

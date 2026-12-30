@@ -22,20 +22,20 @@ verify_kit() {
 }
 
 status() {
-  [[ -f "${PIDFILE}" ]] || die "no P13 pidfile at ${PIDFILE}"
-  local pid i concurrency='' profile=''
+  local pid='' candidate i servers concurrency='' profile=''
   local -a argv=() expected=(serve --model "$MODEL_DIR" --host "$SERVE_HOST"
     --port "$SERVE_PORT" --served-name "$SERVED_NAME")
-  pid="$(cat "${PIDFILE}")"
-  [[ "${pid}" =~ ^[0-9]+$ ]] || die "bad pid in pidfile: ${pid}"
-  kill -0 "${pid}" 2>/dev/null || die "pid ${pid} is not running"
-  [[ /proc/${pid}/exe -ef ${ONECAT_BIN} ]] || die "pid ${pid} is not this kit's onecat"
-  mapfile -d '' -t argv < "/proc/${pid}/cmdline"
-  # Same fixed argument prefix as stop-server.sh before trusting the pidfile.
-  for i in "${!expected[@]}"; do
-    [[ ${argv[i+1]:-} == "${expected[i]}" ]] ||
-      die "pid ${pid} does not match this deployment"
+  servers=$(onecat_servers) || die 'cannot list onecat processes'
+  for candidate in $servers; do
+    [[ /proc/$candidate/exe -ef $ONECAT_BIN ]] || continue
+    mapfile -d '' -t argv 2>/dev/null < "/proc/$candidate/cmdline" || continue
+    for i in "${!expected[@]}"; do
+      [[ ${argv[i+1]:-} == "${expected[i]}" ]] || continue 2
+    done
+    pid=$candidate
+    break
   done
+  [[ -n $pid ]] || die 'no matching P13 server running'
   for ((i = 1; i < ${#argv[@]}; i++)); do
     [[ ${argv[i]} == --max-concurrency ]] && concurrency=${argv[i+1]:-}
   done
@@ -61,8 +61,6 @@ case "$cmd" in
     # Load shared config only for status; start/stop children load it themselves.
     # shellcheck source=lib/common.sh
     source "${HERE}/lib/common.sh"
-    LOG_DIR="${KIT_ROOT}/logs"
-    PIDFILE="${LOG_DIR}/onecat-serve.pid"
     status
     ;;
   *) printf 'ERROR: %s\n' "$usage" >&2; exit 1 ;;

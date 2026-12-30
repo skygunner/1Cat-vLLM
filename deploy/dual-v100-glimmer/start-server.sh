@@ -56,9 +56,9 @@ export ONECAT_API_KEY ONECAT_HARDENED
 if [[ "${MODE}" == "--background" ]]; then
   local_log="${LOG_DIR}/serve-${PROFILE_NAME}.log"
   nohup "${ONECAT_BIN}" "${ARGS[@]}" > "${local_log}" 2>&1 &
-  echo $! > "${PIDFILE}"
-  printf 'pid=%s log=%s\nwaiting for /ready ...\n' "$(cat "${PIDFILE}")" "${local_log}"
-  if ! wait_health; then
+  server_pid=$!
+  printf 'pid=%s log=%s\nwaiting for /ready ...\n' "$server_pid" "${local_log}"
+  if ! wait_health "$server_pid"; then
     tail -n 50 "${local_log}" >&2 || true
     die "server did not become ready; see ${local_log}"
   fi

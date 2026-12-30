@@ -5,6 +5,36 @@ use std::net::TcpListener;
 use std::process::Command;
 
 #[test]
+fn offline_commands_reach_their_handlers_without_a_backend() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_onecat"))
+            .env_remove("ONECAT_HARDENED")
+            .env_remove("ONECAT_API_KEY")
+            .env("ONECAT_BACKEND_LIB", "/nonexistent/backend.so")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let cache = run(&["cache", "ls", "--cache-dir", "/nonexistent/cache"]);
+    assert!(cache.status.success(), "{cache:?}");
+    let router = run(&["router", "--workers", "http://127.0.0.1:9", "--hardened"]);
+    assert!(
+        String::from_utf8_lossy(&router.stderr).contains("Set ONECAT_API_KEY"),
+        "{router:?}"
+    );
+    let verify = run(&[
+        "verify",
+        "--base-url",
+        "http://127.0.0.1:9",
+        "--skip-hw-check",
+    ]);
+    assert!(
+        String::from_utf8_lossy(&verify.stderr).contains("--model is required"),
+        "{verify:?}"
+    );
+}
+
+#[test]
 fn serve_on_a_port_in_use_ends_before_it_looks_for_the_model() {
     let other = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = other.local_addr().unwrap().port().to_string();

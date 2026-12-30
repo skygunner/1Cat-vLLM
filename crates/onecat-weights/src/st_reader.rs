@@ -121,7 +121,7 @@ impl RawSafetensorsStore {
                 .unwrap_or_default()
                 .to_ascii_lowercase();
             if low.ends_with(".safetensors.index.json") {
-                resolve_index_shards(path)?
+                return Self::open_index(path);
             } else if low.ends_with(".safetensors") {
                 vec![path.to_path_buf()]
             } else {
@@ -133,7 +133,7 @@ impl RawSafetensorsStore {
         } else {
             let def_idx = path.join("model.safetensors.index.json");
             if def_idx.is_file() {
-                resolve_index_shards(&def_idx)?
+                return Self::open_index(&def_idx);
             } else {
                 let mut indices = Vec::new();
                 let mut shards = Vec::new();
@@ -157,7 +157,7 @@ impl RawSafetensorsStore {
                 }
                 indices.sort();
                 if let Some(idx) = indices.first() {
-                    resolve_index_shards(idx)?
+                    return Self::open_index(idx);
                 } else {
                     shards.sort();
                     if shards.is_empty() {
@@ -168,6 +168,36 @@ impl RawSafetensorsStore {
             }
         };
 
+        Self::open_shards(shard_paths)
+    }
+
+    fn open_index(index_path: &Path) -> Result<Self> {
+        let base = index_path.parent().unwrap_or_else(|| Path::new("."));
+        let raw = std::fs::read_to_string(index_path)
+            .with_context(|| format!("failed to read '{}'", index_path.display()))?;
+        let idx: IndexJson = serde_json::from_str(&raw)
+            .with_context(|| format!("failed to parse '{}'", index_path.display()))?;
+        let unique: BTreeSet<_> = idx.weight_map.values().collect();
+        if unique.is_empty() || unique.iter().any(|name| name.is_empty()) {
+            bail!(
+                "empty weight_map or shard filename in '{}'",
+                index_path.display()
+            );
+        }
+        let store = Self::open_shards(unique.into_iter().map(|rel| base.join(rel)).collect())?;
+        for (name, rel) in idx.weight_map {
+            let entry = store
+                .entries
+                .get(&name)
+                .with_context(|| format!("tensor '{name}' missing from shard '{rel}'"))?;
+            if store.shard_paths[entry.shard_idx] != base.join(&rel) {
+                bail!("tensor '{name}' mapped to '{rel}' but found in another shard");
+            }
+        }
+        Ok(store)
+    }
+
+    fn open_shards(shard_paths: Vec<PathBuf>) -> Result<Self> {
         let mut entries = HashMap::new();
         for (shard_idx, sp) in shard_paths.iter().enumerate() {
             let file = File::open(sp)
@@ -289,19 +319,6 @@ impl RawSafetensorsStore {
     }
 }
 
-fn resolve_index_shards(index_path: &Path) -> Result<Vec<PathBuf>> {
-    let base_dir = index_path.parent().unwrap_or_else(|| Path::new("."));
-    let raw = std::fs::read_to_string(index_path)
-        .with_context(|| format!("failed to read '{}'", index_path.display()))?;
-    let idx: IndexJson = serde_json::from_str(&raw)
-        .with_context(|| format!("failed to parse '{}'", index_path.display()))?;
-    let unique: BTreeSet<String> = idx.weight_map.values().cloned().collect();
-    if unique.is_empty() {
-        bail!("empty weight_map in '{}'", index_path.display());
-    }
-    Ok(unique.into_iter().map(|rel| base_dir.join(rel)).collect())
-}
-
 fn parse_header(
     file: &File,
     file_len: u64,
@@ -389,6 +406,9 @@ fn parse_header(
         if byte_len != expected {
             bail!("tensor '{name}' byte_len {byte_len} != expected {expected}");
         }
+        if entries.contains_key(name) {
+            bail!("duplicate tensor '{name}' across safetensors shards");
+        }
         entries.insert(
             name.clone(),
             RawStEntry {
@@ -425,6 +445,58 @@ mod tests {
         f.write_all(&(hb.len() as u64).to_le_bytes()).unwrap();
         f.write_all(hb).unwrap();
         p
+    }
+
+    #[test]
+    fn sharded_index_rejects_duplicate_missing_and_misplaced_tensors() -> Result<()> {
+        let a = write_raw_header(
+            "a",
+            r#"{"x":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}"#,
+        );
+        let b = write_raw_header(
+            "b",
+            r#"{"y":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}"#,
+        );
+        for path in [&a, &b] {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(path)?
+                .write_all(&[42])?;
+        }
+        let index = a.with_extension("safetensors.index.json");
+        let open = |x: &Path, y: &Path, second: &str| -> Result<RawSafetensorsStore> {
+            let map = serde_json::json!({"weight_map": {"x": x.file_name().unwrap().to_str(),
+                (second): y.file_name().unwrap().to_str()}});
+            fs::write(&index, map.to_string())?;
+            RawSafetensorsStore::open(&index)
+        };
+        assert_eq!(open(&a, &b, "y")?.entries.len(), 2);
+        assert!(
+            open(&b, &a, "y")
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("mapped")
+        );
+        assert!(
+            open(&a, &b, "z")
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("missing")
+        );
+        fs::copy(&a, &b)?;
+        assert!(
+            open(&a, &b, "y")
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("duplicate")
+        );
+        for path in [a, b, index] {
+            fs::remove_file(path)?;
+        }
+        Ok(())
     }
 
     #[test]

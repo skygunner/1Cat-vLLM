@@ -46,7 +46,7 @@ jobs:
             cargo test --manifest-path crates/Cargo.toml --workspace --locked
           cargo build --manifest-path crates/Cargo.toml --release --locked
 
-      - name: Run 20/20 V2 hygiene gate, ELF audit & shellcheck
+      - name: Check source, ELF dependencies, backend exports and shell scripts
         env:
           ONECAT_SM70_LIB_DIR: ${{ github.workspace }}/build/cpp
         run: |

@@ -129,9 +129,12 @@ if command -v readelf >/dev/null 2>&1; then
   fi
 fi
 
-# Check the staged pair, even when another build is on the caller's library path.
-VERSION="$(LD_LIBRARY_PATH="$STAGE/bundle/lib:${LD_LIBRARY_PATH:-}" "$STAGE/bundle/bin/onecat" --version)"
-VERSION="${VERSION#onecat }"
+display=$("$STAGE/bundle/bin/onecat" --version)
+if [[ ! $display =~ ^(1CatRT|onecat)[[:space:]]([0-9]+[.][0-9]+[.][0-9]+(-[a-zA-Z0-9.-]+)?([+][a-zA-Z0-9.-]+)?)$ ]]; then
+  echo 'ERROR: unexpected onecat version output' >&2
+  exit 1
+fi
+VERSION="${BASH_REMATCH[2]}"
 if [[ "$BUNDLE_CUDA" -eq 1 ]]; then
   PKG_NAME="1catrt-${VERSION}-linux-x86_64-sm70"
 else
@@ -211,11 +214,12 @@ chmod 0755 "$STAGE/$PKG_NAME/install.sh"
 
 (
   cd "$STAGE/$PKG_NAME"
+  bash "$ROOT/tools/v2/check_v2_hygiene.sh" --check-exports "$ROOT" "$PWD/lib"
   if [[ "$BUNDLE_CUDA" -eq 1 ]]; then
-    env -u LD_LIBRARY_PATH bin/onecat --version
+    env -u LD_LIBRARY_PATH bin/onecat check-backend "$PWD/lib/lib1cat_sm70.so"
     sha256sum bin/onecat lib/*.so* install.sh LICENSE NOTICE LICENSES/Apache-2.0.txt CUDA_EULA_NOTICE.txt > SHA256SUMS
   else
-    bin/onecat --version
+    bin/onecat check-backend "$PWD/lib/lib1cat_sm70.so"
     sha256sum bin/onecat lib/*.so* install.sh LICENSE NOTICE LICENSES/Apache-2.0.txt > SHA256SUMS
   fi
 )

@@ -326,6 +326,26 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn backend_checks_only_selected_devices_in_any_order() {
+        let mut hw = full_mesh_v100s(3);
+        hw[0].sm_major = 8;
+        hw[0].sm_minor = 6;
+        let backend = onecat_ops::BackendInfo {
+            abi_version: onecat_ops::ONECAT_ABI_VERSION,
+            min_sm: 70,
+            max_sm: 70,
+            caps_mask: 0,
+            arch_name: "sm70".into(),
+            backend_lib: "lib1cat_sm70.so".into(),
+        };
+        let check =
+            |ids: &[i32]| onecat_engine::engine::validate_backend_sm_range(&backend, ids, &hw);
+        check(&[2, 1]).unwrap();
+        check(&[1]).unwrap();
+        assert!(check(&[1, 0]).is_err());
+    }
+
     pub(super) fn write_dummy_1cw(path: &Path, rank: u32, tp_size: u32) {
         let hdr = OnecwHeader {
             magic: ONECW_MAGIC,

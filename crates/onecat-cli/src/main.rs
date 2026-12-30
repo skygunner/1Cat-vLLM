@@ -76,8 +76,35 @@ async fn main() -> Result<()> {
     ) {
         onecat_ops::ensure_eager_cuda_module_loading();
     }
-    onecat_ops::verify_abi_version()?;
+    match &cli.command {
+        Commands::Plan { devices, .. }
+        | Commands::Bench { devices, .. }
+        | Commands::Serve { devices, .. } => {
+            onecat_ops::runtime::verify_device_backend(devices)?;
+        }
+        Commands::Image(_)
+        | Commands::Video(_)
+        | Commands::Verify {
+            skip_hw_check: false,
+            ..
+        } => {
+            onecat_ops::verify_abi_version()?;
+        }
+        _ => {}
+    }
     match cli.command {
+        Commands::CheckBackend { library } => {
+            let info = onecat_ops::runtime::check_backend_file(&library)?;
+            anyhow::ensure!(
+                info.abi_version == onecat_ops::ONECAT_ABI_VERSION
+                    && info.arch_name == "sm70"
+                    && info.backend_lib == "lib1cat_sm70.so"
+                    && (info.min_sm, info.max_sm) == (70, 70),
+                "invalid SM70 backend identity: {info:?}"
+            );
+            println!("SM70 ABI {} verified", info.abi_version);
+            Ok(())
+        }
         Commands::Image(args) => image::run(args),
         Commands::Video(args) => video::run(args),
         Commands::Doctor { min_sm_clock, json } => run_doctor(min_sm_clock, json),
@@ -179,7 +206,13 @@ async fn main() -> Result<()> {
             max_prefix_logprob_delta,
             json_out,
         } => {
+            let authorization = if base_url.is_some() {
+                verify_ci::bearer(&std::env::var("ONECAT_API_KEY").unwrap_or_default())?
+            } else {
+                None
+            };
             run_verify(VerifyArgs {
+                authorization,
                 binary,
                 models_root,
                 packs_root,
@@ -265,6 +298,11 @@ async fn main() -> Result<()> {
             let hw = probe_all_devices()?;
             let plan =
                 resolve_preflight_plan_with_scheduler(&pre, cfg, mtp_steps, &hw, sched_policy)?;
+            onecat_engine::engine::validate_backend_sm_range(
+                &onecat_ops::query_backend_info()?,
+                &plan.devices,
+                &hw,
+            )?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&plan)?);
             } else {

@@ -51,7 +51,7 @@ cargo clippy --manifest-path crates/Cargo.toml --workspace --locked --all-target
 cargo test --manifest-path crates/Cargo.toml --workspace --locked
 cargo build --manifest-path crates/Cargo.toml --release --locked
 
-# 3. Run 20/20 hygiene gate, shellcheck, and SM70 PTX zero-spill audit (lmem == 0B)
+# 3. Check source, ELF dependencies and backend exports, run shellcheck and the SM70 PTX zero-spill audit (lmem == 0B)
 bash tools/v2/check_v2_hygiene.sh --all --strict-fmt . build/cpp
 bash tools/v2/check_v2_hygiene.sh --check-elf crates/target/release
 shellcheck -s bash --severity=error tools/v2/*.sh

@@ -1,29 +1,39 @@
 #!/usr/bin/env bash
-# Stop only the server recorded in PIDFILE whose cmdline matches onecat serve.
+# Include externally launched servers, regardless of port, model or installation.
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 source "${HERE}/lib/common.sh"
 
-[[ -f "${PIDFILE}" ]] || die "no pidfile at ${PIDFILE}; refusing to kill anything"
-pid="$(cat "${PIDFILE}")"
-[[ "${pid}" =~ ^[0-9]+$ ]] || die "bad pid in pidfile: ${pid}"
-kill -0 "${pid}" 2>/dev/null || { echo "pid ${pid} already gone"; rm -f "${PIDFILE}"; exit 0; }
-mapfile -d '' -t argv < "/proc/$pid/cmdline"
-# Match the fixed argument prefix of start-server.sh before signalling the PID.
-[[ /proc/$pid/exe -ef $ONECAT_BIN ]] || die "pid $pid has a different executable"
-expected=(serve --model "$MODEL_DIR" --host "$SERVE_HOST" --port "$SERVE_PORT" --served-name "$SERVED_NAME")
-for i in "${!expected[@]}"; do
-  [[ ${argv[i+1]:-} == "${expected[i]}" ]] || die "pid $pid does not match this deployment"
-done
-kill "${pid}"
-for _ in $(seq 1 30); do
-  kill -0 "${pid}" 2>/dev/null || break
-  sleep 1
-done
-if kill -0 "${pid}" 2>/dev/null; then
-  die "pid ${pid} still alive after SIGTERM; inspect manually"
+servers=$(onecat_servers) || die 'cannot list onecat processes'
+if [[ -z $servers ]]; then
+  echo 'no onecat serve instances running'
+  exit 0
 fi
-rm -f "${PIDFILE}"
-echo "stopped pid ${pid}"
-nvidia-smi --query-gpu=index,memory.used --format=csv,noheader || true
+
+# Default 30s request drain plus 15s for teardown.
+wait_seconds=45
+pending=()
+failed=0
+for pid in $servers; do
+  if kill -TERM "$pid"; then
+    pending+=("$pid")
+  elif [[ -d /proc/$pid ]]; then
+    failed=1
+  fi
+done
+for ((i = 0; i < wait_seconds && ${#pending[@]}; i++)); do
+  sleep 1
+  for index in "${!pending[@]}"; do
+    pid=${pending[index]}
+    if ! kill -0 "$pid" 2>/dev/null || [[ ! -L /proc/$pid/exe ]]; then
+      echo "stopped pid $pid"
+      unset 'pending[index]'
+    fi
+  done
+done
+(( ${#pending[@]} == 0 )) || die "still running after ${wait_seconds}s: ${pending[*]}"
+(( failed == 0 )) || die 'could not signal all onecat servers'
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  nvidia-smi --query-gpu=index,memory.used --format=csv,noheader || true
+fi
