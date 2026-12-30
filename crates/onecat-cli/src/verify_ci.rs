@@ -537,9 +537,10 @@ async fn verify(
     }
     let buses = selected_buses(args)?;
     let min_mhz = args.min_sm_mhz;
+    let http = args.base_url.is_some();
     let (stop, rx) = std::sync::mpsc::channel();
     let sampler =
-        std::thread::Builder::new().spawn(move || hardware::monitor(buses, min_mhz, rx))?;
+        std::thread::Builder::new().spawn(move || hardware::monitor(buses, min_mhz, http, rx))?;
     let result = run_workload(args, baseline.as_ref(), report, fails).await;
     drop(stop);
     match sampler

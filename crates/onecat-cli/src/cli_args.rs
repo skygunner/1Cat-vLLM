@@ -399,7 +399,8 @@ pub(crate) enum Commands {
         max_regression_pct: f64,
         #[arg(long, default_value_t = 20.0)]
         max_ready_s: f64,
-        /// Minimum median active SM clock (MHz). Zero disables only the clock check.
+        /// Median active SM clock (MHz). Low clocks fail local bench and warn on HTTP.
+        /// Zero disables only the clock check.
         #[arg(long, default_value_t = 1350)]
         min_sm_mhz: i32,
         #[arg(long)]
