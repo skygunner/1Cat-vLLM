@@ -271,6 +271,8 @@ fn mock_chat_response(content: &str, cached: u64) -> Value {
 async fn spawn_mock_verify_server(
     is_cold: bool,
     require_key: bool,
+    prefill: usize,
+    stalled: bool,
 ) -> (String, tokio::task::JoinHandle<()>) {
     use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
@@ -280,6 +282,7 @@ async fn spawn_mock_verify_server(
     let addr = listener.local_addr().unwrap();
     let primed: Arc<Mutex<HashSet<Vec<i64>>>> = Arc::new(Mutex::new(HashSet::new()));
     let seen_full: Arc<Mutex<HashSet<Vec<i64>>>> = Arc::new(Mutex::new(HashSet::new()));
+    let pinned = Arc::new(Mutex::new(is_cold || stalled));
     let seen_chat: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
 
     let handle = tokio::spawn(async move {
@@ -290,6 +293,7 @@ async fn spawn_mock_verify_server(
             let primed = Arc::clone(&primed);
             let seen_full = Arc::clone(&seen_full);
             let seen_chat = Arc::clone(&seen_chat);
+            let pinned = Arc::clone(&pinned);
             tokio::spawn(async move {
                 let Some((method, path, body, keyed)) = read_http_request(&mut stream).await else {
                     return;
@@ -308,9 +312,11 @@ async fn spawn_mock_verify_server(
                         "ready": true,
                         "ready_secs": 1.5
                     }),
+                    ("GET", "/props") => json!({"prefill":prefill}),
                     ("GET", "/v1/1cat/status") => json!({
                         "requests": {"running": 0, "waiting": 0},
-                        "kv": {"blocks_free": 100, "blocks_total": 100}
+                        "scheduler": {"short_prompt_chunking":null},
+                        "kv": {"blocks_free": if *pinned.lock().unwrap() {33} else {100}, "blocks_total": 100}
                     }),
                     ("POST", "/tokenize") => {
                         let req: Value = serde_json::from_slice(&body).unwrap_or_default();
@@ -345,6 +351,9 @@ async fn spawn_mock_verify_server(
                             .map(|a| a.iter().filter_map(Value::as_i64).collect())
                             .unwrap_or_default();
                         let len = ids.len();
+                        if len == 1 && req["max_tokens"] == 1 {
+                            *pinned.lock().unwrap() = stalled;
+                        }
                         let mut cached = 0u64;
                         let mut lp = -0.1000f64;
                         if !is_cold {
@@ -355,7 +364,7 @@ async fn spawn_mock_verify_server(
                                 lp = -0.1042;
                             } else if len >= 1040 && primed.lock().unwrap().contains(&ids[..1040]) {
                                 cached = 1024;
-                                lp = -0.1000;
+                                lp = if prefill == 4096 { -0.1874 } else { -0.1000 };
                             } else if len >= 1024 && primed.lock().unwrap().contains(&ids[..1024]) {
                                 cached = 1008;
                                 lp = -0.1042;
@@ -443,7 +452,7 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
         };
 
     // 1. Single-server --prefix-contract (no baseline): delta must be null (unmeasured).
-    let (warm1, h1) = spawn_mock_verify_server(false, false).await;
+    let (warm1, h1) = spawn_mock_verify_server(false, false, 1024, false).await;
     let out1 = dir.join("single_nobase.json");
     run_verify(mk_args(warm1, None, None, out1.clone()))
         .await
@@ -479,7 +488,7 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
     h1.abort();
 
     // 2. Single-server --prefix-contract + 1e9 high baseline: must FAIL with 4 regressions & null delta.
-    let (warm2, h2) = spawn_mock_verify_server(false, false).await;
+    let (warm2, h2) = spawn_mock_verify_server(false, false, 1024, false).await;
     let out2 = dir.join("single_high.json");
     assert!(
         run_verify(mk_args(warm2, None, Some(high_path.clone()), out2.clone()))
@@ -498,8 +507,8 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
     h2.abort();
 
     // 3. Dual-server --prefix-contract + reachable baseline: must PASS with real measured float delta.
-    let (warm3, hw3) = spawn_mock_verify_server(false, true).await;
-    let (cold3, hc3) = spawn_mock_verify_server(true, true).await;
+    let (warm3, hw3) = spawn_mock_verify_server(false, true, 1024, false).await;
+    let (cold3, hc3) = spawn_mock_verify_server(true, true, 1024, false).await;
     assert!(bearer("bad\nkey").is_err());
     assert!(bearer("").unwrap().is_none());
     for key in ["", "wrong"] {
@@ -541,8 +550,50 @@ async fn verify_prefix_contract_enforces_baselines_and_reports_paired_vs_unpaire
         json!(true)
     );
     assert!(r3["prefix_contract"]["same_chunk_grid_exact"].is_object());
+    let drain = &r3["prefix_contract"]["drain"];
+    assert_eq!(drain["cold"]["before"]["blocks_free"], 33);
+    assert_eq!(drain["cold"]["after"]["blocks_free"], 100);
+    assert!(drain["warm"]["after"].is_null());
     hw3.abort();
     hc3.abort();
+
+    // Same hit, different boundaries. Report drift without claiming exactness.
+    let (warm, hw) = spawn_mock_verify_server(false, true, 4096, false).await;
+    let (cold, hc) = spawn_mock_verify_server(true, true, 4096, false).await;
+    let out = dir.join("cross.json");
+    run_verify(mk_args(warm, Some(cold), None, out.clone()))
+        .await
+        .unwrap();
+    let r: Value = serde_json::from_slice(&fs::read(out).unwrap()).unwrap();
+    let prefix = &r["prefix_contract"];
+    assert!(prefix["same_chunk_grid_exact"].is_null());
+    assert!(
+        prefix["cross_chunk_grid"]["max_shared_lp_delta"]
+            .as_f64()
+            .unwrap()
+            > 0.08
+    );
+    hw.abort();
+    hc.abort();
+
+    let (warm, handle) = spawn_mock_verify_server(false, false, 4096, true).await;
+    let out = dir.join("stalled.json");
+    assert!(
+        run_verify(mk_args(warm, None, None, out.clone()))
+            .await
+            .is_err()
+    );
+    let r: Value = serde_json::from_slice(&fs::read(out).unwrap()).unwrap();
+    assert!(
+        r["failures"]
+            .to_string()
+            .contains("67 KV blocks still unavailable")
+    );
+    assert_eq!(
+        r["prefix_contract"]["drain"]["warm"]["after"]["blocks_free"],
+        33
+    );
+    handle.abort();
 
     let _ = fs::remove_dir_all(&dir);
 }

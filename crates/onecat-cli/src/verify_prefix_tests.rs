@@ -10,8 +10,8 @@ use crate::verify_prefix_fixture::{
 };
 
 use super::{
-    ProbeOutcome, check_status_drain, evaluate_real_domain_probe, evaluate_same_chunk_exact,
-    evaluate_synthetic_fixture, summarize_real_lp_deltas,
+    ProbeOutcome, evaluate_grid_probe, evaluate_real_domain_probe, evaluate_synthetic_fixture,
+    status, summarize_real_lp_deltas,
 };
 
 fn mk_probe(cached: u64, id: i64, lp: f64) -> ProbeOutcome {
@@ -88,13 +88,20 @@ fn same_chunk_grid_enforces_exact_match() {
     let cold = mk_probe(0, 93530, -0.7538);
     let warm = mk_probe(1024, 93530, -0.7538);
     let mut fails = Vec::new();
-    let diff = evaluate_same_chunk_exact("aligned", &cold, &warm, 1024, &mut fails);
+    let diff = evaluate_grid_probe("aligned", &cold, &warm, true, &mut fails);
     assert!(fails.is_empty(), "{fails:?}");
     assert_eq!(diff, 0.0);
 
     let drifted = mk_probe(1024, 93530, -0.7600);
-    evaluate_same_chunk_exact("aligned", &cold, &drifted, 1024, &mut fails);
+    evaluate_grid_probe("aligned", &cold, &drifted, true, &mut fails);
     assert_eq!(fails.len(), 1);
+    fails.clear();
+    assert!(evaluate_grid_probe("cross", &cold, &drifted, false, &mut fails) > 0.001);
+    assert!(fails.is_empty());
+    let mut wrong = mk_probe(1008, 42, -0.76);
+    wrong.all_finite = false;
+    evaluate_grid_probe("cross", &cold, &wrong, false, &mut fails);
+    assert_eq!(fails.len(), 3);
 }
 
 #[test]
@@ -159,20 +166,34 @@ fn synthetic_fixture_gates_sha_hits_cross_chunk_top1_and_replay() {
 }
 
 #[test]
-fn status_drain_catches_in_flight_or_kv_leak() {
-    let mut fails = Vec::new();
-    check_status_drain(
-        "ok",
-        &json!({"requests":{"running":0,"waiting":0},"kv":{"blocks_free":100,"blocks_total":100}}),
-        &mut fails,
-    );
-    assert!(fails.is_empty());
-    check_status_drain(
-        "leak",
-        &json!({"requests":{"running":0,"waiting":0},"kv":{"blocks_free":99,"blocks_total":100}}),
-        &mut fails,
-    );
-    assert_eq!(fails.len(), 1);
+fn chunk_limits_distinguish_a_hit_from_matching_boundaries() {
+    use status::{chunk_limits, same_grid};
+    assert!(same_grid(1077, 1024, 1024, 1024));
+    assert!(same_grid(1077, 512, 512, 4096));
+    assert!(!same_grid(1077, 4096, 4096, 4096));
+    assert!(!same_grid(1077, 1024, 4096, 1024));
+    assert!(!same_grid(1077, 1024, 1024, 32));
+    assert!(!same_grid(1077, 1008, 1008, 1008));
+    let props = json!({"prefill":4096});
+    let st = json!({"scheduler":{"short_prompt_chunking":{"chunk_tokens":1024,"threshold_tokens":1040}}});
+    assert_eq!(chunk_limits(&props, &st, 1077).unwrap(), (1024, 4096));
+    assert!(chunk_limits(&props, &json!({}), 1077).is_err());
+    assert!(chunk_limits(&json!({"prefill":0}), &st, 1077).is_err());
+}
+
+#[test]
+fn drain_requires_idle_queue_and_valid_counters() {
+    let mut s = json!({"running":0,"waiting":0,"blocks_free":33,"blocks_total":100});
+    assert_eq!(status::outstanding(&s).unwrap(), 67);
+    for key in ["running", "waiting"] {
+        s[key] = json!(1);
+        assert!(status::outstanding(&s).is_err());
+        s[key] = json!(0);
+    }
+    for free in [json!(101), json!(null)] {
+        s["blocks_free"] = free;
+        assert!(status::outstanding(&s).is_err());
+    }
 }
 
 #[test]

@@ -13,7 +13,7 @@
 //   3. Frozen RSI-0060 1077-token fixture (`sha256 = d0999090...`):
 //      - Hard gate: exact SHA-256 match for Qwen tokenization, `cached=1008` warm hit,
 //        `cached=1072` replay exactness (`<= 1e-4`), cross-chunk top-1 agreement
-//        (`cold == warm(1008)`), same-chunk-grid exactness (`cached=1024 vs cold=0`,
+//        (`cold == warm(1008)`), exactness for matching grids (`cached=1024 vs cold=0`,
 //        `<= 1e-4`), zero non-finite logprobs, and zero KV leak.
 //      - Separate telemetry: cross-chunk `top1_lp_delta` & `max_shared_lp_delta`.
 
@@ -26,6 +26,8 @@ use crate::verify_prefix_fixture::{
 
 #[path = "verify_prefix_qa.rs"]
 mod qa;
+#[path = "verify_prefix_status.rs"]
+mod status;
 
 const EXACT_TOL: f64 = 1e-4;
 const CONTROL_LEN: usize = 1152;
@@ -47,6 +49,7 @@ fn first_replay_hit(ids: &[i64], suffix: &[i64]) -> u64 {
 const REAL_TARGET_LEN: usize = 1137;
 const PRIME_PREFIX_LEN: usize = 1024;
 const EXPECTED_WARM_HIT: u64 = 1008;
+const ALIGNED_PRIME_LEN: usize = 1040;
 const EXPECTED_ALIGNED_HIT: u64 = 1024;
 const EXPECTED_REPLAY_REAL_HIT: u64 = 1136;
 const EXPECTED_REPLAY_SYNTH_HIT: u64 = 1072;
@@ -119,11 +122,11 @@ fn check_hit(label: &str, kind: &str, got: u64, expected: u64, ge: bool, fails: 
     }
 }
 
-pub(crate) fn evaluate_same_chunk_exact(
+fn evaluate_grid_probe(
     label: &str,
     cold: &ProbeOutcome,
     warm: &ProbeOutcome,
-    expected_hit: u64,
+    same_grid: bool,
     fails: &mut Vec<String>,
 ) -> f64 {
     check_hit(label, "cold", cold.cached_tokens, 0, false, fails);
@@ -131,7 +134,7 @@ pub(crate) fn evaluate_same_chunk_exact(
         label,
         "aligned warm",
         warm.cached_tokens,
-        expected_hit,
+        EXPECTED_ALIGNED_HIT,
         false,
         fails,
     );
@@ -140,9 +143,15 @@ pub(crate) fn evaluate_same_chunk_exact(
     }
     if cold.top1_id != warm.top1_id {
         fails.push(format!(
-            "{label}: same-chunk-grid top1 mismatch cold={} warm={}",
+            "{label}: top1 mismatch cold={} warm={}",
             cold.top1_id, warm.top1_id
         ));
+    }
+    if !same_grid {
+        return max_shared_delta(cold, warm);
+    }
+    if cold.top5.len() != warm.top5.len() {
+        fails.push(format!("{label}: same-chunk-grid top5 length mismatch"));
     }
     let mut max_lp_diff = (warm.top1_lp - cold.top1_lp).abs();
     let n = cold.top5.len().min(warm.top5.len());
@@ -268,12 +277,7 @@ pub(crate) fn evaluate_synthetic_fixture(
                 c.top1_id, warm.top1_id
             ));
         }
-        let mut max_shared_delta = (warm.top1_lp - c.top1_lp).abs();
-        for (ck, clp) in &c.top5 {
-            if let Some((_, wlp)) = warm.top5.iter().find(|(wk, _)| wk == ck) {
-                max_shared_delta = max_shared_delta.max((wlp - clp).abs());
-            }
-        }
+        let max_shared_delta = max_shared_delta(c, warm);
         json!({
             "classification": "cross_chunk_frozen_fixture",
             "cold_id": c.top1_id,
@@ -295,23 +299,14 @@ pub(crate) fn evaluate_synthetic_fixture(
     })
 }
 
-pub(crate) fn check_status_drain(label: &str, status: &Value, fails: &mut Vec<String>) {
-    let running = status["requests"]["running"].as_u64().unwrap_or(u64::MAX);
-    let waiting = status["requests"]["waiting"].as_u64().unwrap_or(u64::MAX);
-    let free = status["kv"]["blocks_free"].as_u64();
-    let total = status["kv"]["blocks_total"].as_u64();
-    if running != 0 || waiting != 0 {
-        fails.push(format!(
-            "{label}: server did not drain (running={running}, waiting={waiting})"
-        ));
+fn max_shared_delta(cold: &ProbeOutcome, warm: &ProbeOutcome) -> f64 {
+    let mut delta = (warm.top1_lp - cold.top1_lp).abs();
+    for (key, lp) in &cold.top5 {
+        if let Some((_, other)) = warm.top5.iter().find(|(k, _)| k == key) {
+            delta = delta.max((lp - other).abs());
+        }
     }
-    if let (Some(f), Some(t)) = (free, total)
-        && f != t
-    {
-        fails.push(format!(
-            "{label}: KV block leak detected (blocks_free={f} != blocks_total={t})"
-        ));
-    }
+    delta
 }
 
 async fn post_json(client: &reqwest::Client, url: &str, body: &Value) -> Result<Value> {
@@ -438,7 +433,7 @@ async fn prime_prefix(
     base: &str,
     model: &str,
     prefix_ids: &[i64],
-) -> Result<()> {
+) -> Result<Value> {
     let req = json!({
         "model": model,
         "prompt": prefix_ids,
@@ -446,8 +441,7 @@ async fn prime_prefix(
         "temperature": 0.0,
         "seed": 42,
     });
-    let _ = post_json(client, &format!("{base}/v1/completions"), &req).await?;
-    Ok(())
+    post_json(client, &format!("{base}/v1/completions"), &req).await
 }
 
 pub(crate) fn summarize_real_lp_deltas(deltas: &[Option<f64>]) -> Option<f64> {
@@ -575,7 +569,7 @@ pub(crate) async fn run_prefix_numerical_contract(
 
     // Frozen RSI-0060 1077-token fixture (`sha256 = d0999090...` on Qwen tokenizers):
     // gates exact SHA-256, cross-chunk top-1 agreement (`0` vs `1008`), replay (`1072`),
-    // and same-chunk-grid exactness (`0` vs `1024`).
+    // and exactness for matching grids (`0` vs `1024` only when aligned).
     let seed = tokenize_prompt_ids(
         client,
         warm_base,
@@ -608,48 +602,62 @@ pub(crate) async fn run_prefix_numerical_contract(
         fails,
     );
 
-    let same_chunk_report = if let Some(cb) = cold_base {
+    let mut same_chunk_report = None;
+    let mut cross_chunk_report = None;
+    if let Some(cb) = cold_base {
         let pre_aligned_ids = tokenize_prompt_ids(client, warm_base, "Sample 31 context: ").await?;
         let (synth_aligned, _) = build_frozen_rsi0060_fixture(&pre_aligned_ids, &seed);
         let synth_aligned_sha = sha256_compact_i64_line(&synth_aligned);
+        let (same_grid, grid) = status::grid(cfg, cb, warm_base, synth_aligned.len()).await?;
         let aligned_cold = run_probe_completion(client, cb, cfg.model, &synth_aligned).await?;
-        prime_prefix(client, warm_base, cfg.model, &synth_aligned[..1040]).await?;
+        let prime = prime_prefix(
+            client,
+            warm_base,
+            cfg.model,
+            &synth_aligned[..ALIGNED_PRIME_LEN],
+        )
+        .await?;
+        ensure!(
+            prime["usage"]["prompt_tokens"] == ALIGNED_PRIME_LEN
+                && prime["usage"]["prompt_tokens_details"]["cached_tokens"] == 0,
+            "expected a cold Sample 31 prime of {ALIGNED_PRIME_LEN} tokens"
+        );
         let aligned_warm =
             run_probe_completion(client, warm_base, cfg.model, &synth_aligned).await?;
-        let max_diff = evaluate_same_chunk_exact(
-            "prefix/same_chunk_grid/1024_sample31",
+        ensure!(
+            aligned_cold.prompt_tokens == synth_aligned.len() as u64
+                && aligned_warm.prompt_tokens == aligned_cold.prompt_tokens,
+            "unexpected Sample 31 prompt length"
+        );
+        let valid_hits =
+            aligned_cold.cached_tokens == 0 && aligned_warm.cached_tokens == EXPECTED_ALIGNED_HIT;
+        let max_diff = evaluate_grid_probe(
+            "prefix/1024_sample31",
             &aligned_cold,
             &aligned_warm,
-            EXPECTED_ALIGNED_HIT,
+            same_grid && valid_hits,
             fails,
         );
-        Some(json!({
-            "fixture_sha256": synth_aligned_sha,
-            "cold_id": aligned_cold.top1_id,
-            "warm_id": aligned_warm.top1_id,
-            "warm_cached": aligned_warm.cached_tokens,
-            "max_top5_lp_diff": max_diff,
-        }))
-    } else {
-        None
-    };
-
-    for (label, url) in [
-        Some(("prefix/warm_server", warm_base)),
-        cold_base.map(|cb| ("prefix/cold_server", cb)),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let st: Value = client
-            .get(format!("{url}/v1/1cat/status"))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        check_status_drain(label, &st, fails);
+        let mut row = json!({
+            "fixture_sha256": synth_aligned_sha, "prefill_chunks":grid,
+            "cold_id": aligned_cold.top1_id, "warm_id": aligned_warm.top1_id,
+            "cold_cached": aligned_cold.cached_tokens, "warm_cached": aligned_warm.cached_tokens,
+        });
+        if valid_hits && same_grid {
+            row["max_top5_lp_diff"] = json!(max_diff);
+            same_chunk_report = Some(row);
+        } else if valid_hits {
+            row["max_shared_lp_delta"] = json!(max_diff);
+            cross_chunk_report = Some(row);
+        }
     }
+
+    let token = *seed.last().context("empty drain probe seed")?;
+    let warm_drain = status::drain(cfg, warm_base, "warm_server", token, fails).await;
+    let cold_drain = match cold_base {
+        Some(base) => Some(status::drain(cfg, base, "cold_server", token, fails).await),
+        None => None,
+    };
 
     let max_real_lp_delta = summarize_real_lp_deltas(&real_lp_deltas);
     let cold_warm_comparison = if cold_base.is_some() {
@@ -667,6 +675,8 @@ pub(crate) async fn run_prefix_numerical_contract(
         "control_1152": control,
         "real_qa": qa_rows,
         "same_chunk_grid_exact": same_chunk_report,
+        "cross_chunk_grid": cross_chunk_report,
+        "drain": {"warm":warm_drain,"cold":cold_drain},
         "synthetic_fixture": synth_report,
     }))
 }
