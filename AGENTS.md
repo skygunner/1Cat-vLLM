@@ -1,7 +1,26 @@
 # Agent Instructions for 1Cat-vLLM
 
+唯一开发分支为 dev，精确匹配这个名字。
+未经明确授权，不创建任何其他开发分支。
+未经明确授权，不创建额外的 Git worktree。
+不在 main 上开发、提交或推送。
+每次开始修改代码前明确列出并核实当前分支。
+每次提交和推送前明确列出和再次核实分支与远端目标。
+每次交付明确报告分支、提交 SHA、推送状态、部署状态及是否存在未提交修改。
+发现分支不符合要求时，立即说明，不擅自选择替代分支。
+并行任务同样遵守上述要求。
+同一份代码。部署使用你验证过的 dev 分支的确切 commit，不另选版本，不重新拼装。
+同一套界面。页面、布局、选项、提示词、操作流程保持一致，不区分开发者版、访客版。
+同一套评测标准。题库、试卷、轮数、默认参数、评分逻辑、排行榜规则保持一致。
+同一套功能。不根据域名、IP、localhost、运行环境擅自隐藏功能、禁用选项或替换页面。
+仅允许必要的基础设施配置不同。例如开发使用 docker1，生产使用 HostArmada Kiri，以及数据库连接、域名、密钥等部署配置。
+任何需要改变用户可见行为的差异，都必须事先经过你批准。 不自行决定。
+
+
 > Applies to **all** AI-assisted contributions to `1CatAI/1Cat-vLLM` (V2: Pure-Rust 2024 + AOT SM70 CUDA 12.8).
 > Legacy V1 (Python/PyTorch) is archived read-only on `release/v1.6` / `v1.6.1`; **zero Python (`.py`) files or `libtorch` dependencies are permitted on V2**.
+
+交接用 `handoff-session` 刷新 [HANDOFF.md](HANDOFF.md)。接手用 `pickup-session` 先读规则和快照，核对工作树、未提交改动和验收证据。无技能时照此办理。历史待办不授予操作权限。
 
 ## Fork maintenance
 
