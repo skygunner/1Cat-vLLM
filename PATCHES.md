@@ -13,8 +13,8 @@
 | swa-edit | paused | 编辑后缀时额外 SWA 快照 | [#2260](https://github.com/1CatAI/1CatRT/pull/2260) | 采用 #2260。对照加 #2379 后通过编辑回归，纯 main 受编译阻塞。长命中另见 swa-long-hit | tail_snapshot_tests，短改写与长命中后改写 |
 | deploy-profiles | local | 双卡生产配置、认证、GPU 校验、C1/C2/C4 |  | 保留默认 C1 192K；区分试用包、旧 C1 1024 回退和 256K 可选配置 | test-config.sh、GPU UUID 顺序、NVLink、IPv6、无密钥拒绝 |
 | budget-api | shrunk | 多段 Harmony 共用思考预算与服务默认值 | [#2278](https://github.com/1CatAI/1CatRT/pull/2278) | 采用 #2278 的计数机制，保留默认预算、显式关闭优先级与 Responses 用量 | 多轮、推测验证、0 预算、流式与非流式 |
-| hardened | active | 非回环强制密钥、最小探测、Hardened 空 401 和构建指纹 |  | 监听校验先于后端初始化，保持 CORS、路由心跳及监控兼容。按进程缓存实际文件摘要 | 八种启动组合、鉴权与预检、休眠唤醒、浏览器 SSE、程序和加载库独立核验 |
-| telemetry | active | 发现接口、计时字段及前台速率 |  | 保留实测阶段计时，缺测省略，DP 按分块计算，PD 传递预填充耗时。名称另见 tarnik | models、timings、空闲状态、SSE、抢占重入、实际新增 token |
+| hardened | active | 非回环强制密钥、最小探测、Hardened 空 401 和构建指纹 | [#2437](https://github.com/1CatAI/1CatRT/pull/2437) | 监听校验先于后端初始化，保持 CORS、路由心跳及监控兼容。按进程缓存实际文件摘要 | 八种启动组合、鉴权与预检、休眠唤醒、浏览器 SSE、程序和加载库独立核验 |
+| telemetry | active | 发现接口、计时字段及前台速率 | [#2394](https://github.com/1CatAI/1CatRT/pull/2394) [#2436](https://github.com/1CatAI/1CatRT/pull/2436) | #2394 涉及模型发现与只读探测，#2436 在此基础上提供已鉴权的构建指纹。保留实测阶段计时，缺测省略，DP 按分块计算，PD 传递预填充耗时。名称另见 tarnik | models、timings、空闲状态、SSE、抢占重入、实际新增 token |
 | cache-salt | active | Chat 请求级 KV 缓存隔离和按模型能力声明 |  | 按原有块链隔离，复核路由、状态快照和分层缓存，旧 PD 节点须拒绝带 salt 的新帧 | 新组零命中、交错重测、普通与推测解码、双并发、取消、淘汰 |
 | tiered-kv | shrunk | 热区分区内读写与 scale stride | [#2331](https://github.com/1CatAI/1CatRT/pull/2331) | 采用 #2331 的热区边界。保留每 token 完整浮点 scale 校验及 32 字节负例 | test_tiered_kv，满池、溢出与错误 stride |
 | gpu-gates | active | SM70 跳过缺卡测试、传递失败、PCI 设备对应 |  | 保留 PCI 对应及失败传递。新四卡路径缺卡时以 77 标记跳过 | 双卡跳过四卡用例、注入构建失败、反序 UUID |
