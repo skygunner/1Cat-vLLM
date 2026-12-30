@@ -28,6 +28,9 @@
 | capacity-preflight | active | 允许打包后实际容量裁定原始权重估算 |  | 检查 #2239 的预估和最终严格拒绝语义 | 原始与已打包启动、最终页数、真实不足时拒绝 |
 | swa-long-hit | active | P13 保留前一页与前一 chunk 的编辑恢复点 |  | 与 #2260 分开复评保留终点、距离和槽位压力 | 长命中后编辑、精确重复、紧池及跨 chunk |
 | short-batch | active | 2 至 4 序列、9 至 32 行等长 INT8 请求逐序列分派 |  | 防止同步 #2261 时覆盖 P13 分支 | 8/9/32/33 行、ragged、SWA、C2/C4、单并发回退 |
+| audit-dec30 | active | 审计整改、遥测、启动检查和验收基线 |  | 复评 15 项整改及 Glimmer 回放命中边界 | 工作区测试、启动负例、前缀回放和遥测 |
+| verify-clocks | active | 本地基准严格检查时钟，HTTP 低频告警 |  | 保留功率、ECC、活跃样本及温度记录 | 双 V100 基准、HTTP 和 Prefix |
+| verify-prefix | active | 按分块边界校验前缀，复查延迟归还的 KV 块 |  | 保留同分块精度及完整 QA ID 检查，算术题仍有分叉 | 分块上限 1024 与 4096、延迟归还与持续占用、冷暖回放 |
 | evidence | history | 文档、验证资料和试用记录 |  | 保留测量条件与时间边界，核对 ABI 与命令有效性 | 文档链接、无私有材料、历史结果不作当前通过证据 |
 | integration | history | 通信、显存与上游 main 历史整合 |  | 保留两次整合的父链，见 docs/fork/evidence/tarnik-1.md | 上游祖先与变更覆盖 |
 | pp2-init | active | 补齐 PP=2 调度初始化 | [#2379](https://github.com/1CatAI/1CatRT/pull/2379) | 上游恢复编译后复核并去重 | 纯 main 的 E0063 与修正后工作区编译 |
