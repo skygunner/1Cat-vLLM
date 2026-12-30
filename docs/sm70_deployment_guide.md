@@ -235,7 +235,11 @@ docker run --gpus all --ipc=host \
 
 V100 正式性能验收统一使用每卡 **250 W**。普通服务的启动条件保持不变。运行 `tools/v2/nightly_v100.sh` 前，核对选卡顺序、TP 和两份基线。固定宽度基准与 HTTP 四题分别验收，默认回退容差仍为 3%。`--smoke` 不比较性能基线。
 
-`onecat verify` 在负载运行期间按 PCI 地址匹配本机 CUDA 设备。HTTP 模式请与服务使用相同的 `CUDA_VISIBLE_DEVICES` 和 `--tp`，省略 TP 时检查全部可见卡。每卡至少需要 3 个利用率大于零的样本，SM 时钟中位数默认须达到 **1,350 MHz**。在 JSON 的 `hardware.gpus` 中查看样本数、中位数、功率上限和不可纠正 ECC 计数。`--min-sm-mhz 0` 仅关闭频率判定，功率和 ECC 检查仍然生效。验收工具不会调整显卡设置。
+`onecat verify` 在负载运行期间按 PCI 地址匹配本机 CUDA 设备。HTTP 模式请与服务使用相同的 `CUDA_VISIBLE_DEVICES` 和 `--tp`，省略 TP 时检查全部可见卡。每卡至少需要 3 个利用率大于零的样本。默认阈值为 **1,350 MHz**，本地性能基准的 SM 时钟中位数低于阈值时判失败。HTTP 和 Prefix 的低频只在标准错误和 JSON 的 `hardware.warnings` 中告警。`hardware.gpus` 保留逐卡样本数、中位数、功率上限、不可纠正 ECC 计数、峰值温度和热降频状态。`--min-sm-mhz 0` 关闭时钟检查，V100 仍须稳定在 250 W 且不可纠正 ECC 为零。验收工具不会调整显卡设置。
+
+Glimmer 配对验收请使用独占服务串行运行。`verify --prefix-contract` 在指定 `--cold-base-url` 时读取两端 `/props` 和 `/v1/1cat/status`，结合短提示策略推算 Sample 31 的预填充分块。命中 1,024 不足以判定分块相同。分块一致时，`same_chunk_grid_exact` 要求 top-5 键相同且最大绝对对数概率差不超过 `1e-4`。分块不同则在 `cross_chunk_grid` 记录共享项差值，仍校验命中数、有限值和首选 token。真实问答仍要求答案正确、未截断、完整 token ID 相同。
+
+`prefix_contract.drain` 保存各端队列与 KV 计数。仅当队列已空但仍有块未归还时，发送一次独立的单 token 请求推进延迟复制，再检查队列和可用块。无需复查时 `after` 为 `null`。计数无效、队列非空、容量变化或复查后仍有块未归还均判失败。
 
 HTTP 验收会读取 `ONECAT_API_KEY`，并把同一凭据发往显式指定的 `--base-url` 和 `--cold-base-url`。仅配置可信地址，跨主机时使用 HTTPS。客户端不跟随重定向。纯远程验收可加 `--skip-hw-check` 跳过本机硬件检查。
 

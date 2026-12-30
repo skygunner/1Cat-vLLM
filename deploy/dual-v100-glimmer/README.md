@@ -297,16 +297,32 @@ Use **250 W per V100** for performance acceptance, including D128 and Nightly.
 Keep both cards dedicated and set the same CUDA device order and visibility for
 Verify as for the server. Pass `--tp 2` for this profile. During the workload,
 `onecat verify` checks each selected card for a stable power limit, zero
-uncorrected ECC errors and a median SM clock of at least **1,350 MHz** across
-at least three samples with nonzero GPU utilization. A power limit of 250 W
-does not guarantee that clock. Keep the D128 speedup gates and the default 3%
-regression tolerance. Supply the corresponding baseline for a regression test.
+uncorrected ECC errors and at least three active clock samples per card.
+The local performance benchmark requires a median of **1,350 MHz** by default.
+HTTP and Prefix Verify report low medians on stderr and in `hardware.warnings`
+without failing quality checks. Inspect `hardware.gpus` for peak temperatures
+and thermal slowdown. D128 speedup gates and the default 3% regression tolerance
+still apply. Supply the corresponding baseline for a regression test.
 
 For Glimmer, `verify --prefix-contract` checks the 1,137-token turn replay
 (1,008 → 1,120 → 1,136) and a 1,152-token control (1,008 → 1,136).
 QA allows 512 output tokens and still requires a complete, correct answer and
 matching token IDs. Add `--cold-base-url` with an independent cold endpoint
 to measure cold vs warm drift. Both URLs receive the configured API key.
+
+Run paired probes serially on dedicated servers. For Sample 31, Verify reads
+`/props` and `/v1/1cat/status` on both servers to infer chunk boundaries from
+the effective caps for the 1,040-token prime and 1,077-token prompt. A 1,024-token
+hit must coincide with a cold and prime chunk boundary, and the remaining 53
+tokens must split identically. Matching grids require top-5 agreement within
+`1e-4`. With a 4,096-token cap and no short-prompt cap, the cold pass is a
+single chunk. See `cross_chunk_grid` for the shared logprob delta. Both cases
+require the expected cache hits, finite logprobs and the same top-1 token.
+
+`prefix_contract.drain` records the queue and KV counters for each endpoint.
+If an idle server still holds blocks, Verify sends one independent single-token
+prompt to finish pending tail copies and checks again. A busy queue, invalid
+counters, changed capacity or blocks still held after the probe fail the check.
 
 ```bash
 bash deploy/dual-v100-glimmer/monitor-gpu.sh 600 /path/gpu.csv   # 1s CSV poll
